@@ -1,0 +1,883 @@
+// SPDX-License-Identifier: MIT
+//
+// Syllable: a vintage-style vocoder effect. The DSP lives in Vocoder::renderSpan / processSegment; the CLAP glue
+// is the sp16plugins template's, shared by plugin_base.cpp.
+//
+// Signal flow (every stage runs frame by frame, so block splits do not change the result):
+//
+//   modulator (main input, aux input) ──► 16 analysis band-pass filters ──► diode-style envelope followers
+//                                                 │                                 │  (attack / release, Hold)
+//                                                 └──► sibilance high-pass → follower → filtered noise
+//   carrier (built-in Kerf-style voice, main or aux input) ──► 16 synthesis band-pass filters × envelopes
+//                                                 │
+//                                                 └──► + sibilance ──► Drive ──► Tone ──► Gain ──► Mix with dry
+#include "vocoder.h"
+
+#include "plugins.h"
+#include "units.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <new>
+
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
+
+namespace syl
+{
+
+// ---- What the host sees ---------------------------------------------------------------------------------------
+
+namespace
+{
+constexpr uint32_t kAuto = CLAP_PARAM_IS_AUTOMATABLE;
+constexpr uint32_t kChoice = kAuto | CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM;
+constexpr clap_id kNone = CLAP_INVALID_ID;
+
+const char* const kModNames[] = {"In L+R", "In L", "In R", "Aux L+R", "Aux L", "Aux R"};
+const char* const kCarNames[] = {"Voice", "In L+R", "In L", "In R", "Aux L+R", "Aux L", "Aux R"};
+const char* const kWaveNames[] = {"Saw", "Square", "Triangle"};
+const char* const kHoldNames[] = {"Off", "On"};
+
+template <uint32_t N> void choiceText(const char* const (&names)[N], double v, char* out, uint32_t size)
+{
+    int i = static_cast<int>(v + 0.5);
+    if (i < 0)
+        i = 0;
+    if (i >= static_cast<int>(N))
+        i = static_cast<int>(N) - 1;
+    std::snprintf(out, size, "%s", names[i]);
+}
+
+template <uint32_t N> bool choiceFromText(const char* const (&names)[N], const char* text, double* out)
+{
+    const char* s = units::skipSpaces(text);
+    char* end = nullptr;
+    const long n = std::strtol(s, &end, 10);
+    if (end != s)
+    {
+        *out = static_cast<double>(n);
+        return true;
+    }
+    for (uint32_t i = 0; i < N; ++i)
+    {
+        size_t k = 0;
+        while (names[i][k] != 0 && s[k] != 0)
+        {
+            char a = names[i][k], b = s[k];
+            if (a >= 'A' && a <= 'Z')
+                a = static_cast<char>(a - 'A' + 'a');
+            if (b >= 'A' && b <= 'Z')
+                b = static_cast<char>(b - 'A' + 'a');
+            if (a != b)
+                break;
+            ++k;
+        }
+        if (names[i][k] == 0)
+        {
+            *out = static_cast<double>(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+void modSrcText(double v, char* out, uint32_t size)
+{
+    choiceText(kModNames, v, out, size);
+}
+bool modSrcFromText(const char* t, double* out)
+{
+    return choiceFromText(kModNames, t, out);
+}
+void carSrcText(double v, char* out, uint32_t size)
+{
+    choiceText(kCarNames, v, out, size);
+}
+bool carSrcFromText(const char* t, double* out)
+{
+    return choiceFromText(kCarNames, t, out);
+}
+void waveText(double v, char* out, uint32_t size)
+{
+    choiceText(kWaveNames, v, out, size);
+}
+bool waveFromText(const char* t, double* out)
+{
+    return choiceFromText(kWaveNames, t, out);
+}
+void holdText(double v, char* out, uint32_t size)
+{
+    choiceText(kHoldNames, v, out, size);
+}
+bool holdFromText(const char* t, double* out)
+{
+    return choiceFromText(kHoldNames, t, out);
+}
+
+const ParamInfo kVocoderParams[kParamCount] = {
+    {kModSrc, "Mod src", 0, 5, 0, kChoice, modSrcText, modSrcFromText},
+    {kCarSrc, "Carrier", 0, 6, 0, kChoice, carSrcText, carSrcFromText},
+    {kShift, "Shift", -12, 12, 0, kAuto, units::semitoneText, nullptr},
+    {kSpread, "Spread", 0, 1, 0.71, kAuto, units::percentText, units::percentFromText},
+    {kSharp, "Sharp", 0, 1, 0.5, kAuto, units::percentText, units::percentFromText},
+    {kMix, "Mix", 0, 1, 1, kAuto, units::percentText, units::percentFromText},
+    {kAttack, "Attack", 0, 1, 0.4, kAuto, units::attackText, units::attackFromText},
+    {kRelease, "Release", 0, 1, 0.5, kAuto, units::releaseText, units::releaseFromText},
+    {kHold, "Hold", 0, 1, 0, kChoice, holdText, holdFromText},
+    {kSibilance, "Sibilance", 0, 1, 0.3, kAuto, units::percentText, units::percentFromText},
+    {kSibFreq, "Sib freq", 0, 1, 0.6, kAuto, units::sibilanceText, units::sibilanceFromText},
+    {kWave, "Wave", 0, 2, 0, kChoice, waveText, waveFromText},
+    {kNote, "Note", 24, 96, 48, kAuto | CLAP_PARAM_IS_STEPPED, units::noteText, units::noteFromText},
+    {kFine, "Fine", -50, 50, 0, kAuto, units::centsText, nullptr},
+    {kCutoff, "Cutoff", 0, 1, 0.7, kAuto, units::hzText, units::hzFromText},
+    {kResonance, "Resonance", 0, 1, 0.15, kAuto, units::percentText, units::percentFromText},
+    {kGlide, "Glide", 0, 1, 0.05, kAuto, units::glideText, units::glideFromText},
+    {kLevel, "Level", -24, 12, -6, kAuto, units::dbText, nullptr},
+    {kDrive, "Drive", 0, 1, 0.15, kAuto, units::percentText, units::percentFromText},
+    {kTone, "Tone", 0, 1, 0.5, kAuto, units::toneText, nullptr},
+    {kGain, "Gain", -24, 12, 0, kAuto, units::dbText, nullptr},
+    {kTolerance, "Tolerance", 0, 1, 0.25, kAuto, units::percentText, units::percentFromText},
+};
+
+const RemotePage kVocoderPages[] = {
+    {"Vocoder", {kModSrc, kCarSrc, kShift, kSpread, kSharp, kMix, kNone, kNone}},
+    {"Response", {kAttack, kRelease, kHold, kSibilance, kSibFreq, kNone, kNone, kNone}},
+    {"Voice", {kWave, kNote, kFine, kCutoff, kResonance, kGlide, kNone, kNone}},
+    {"Output", {kLevel, kDrive, kTone, kGain, kTolerance, kNone, kNone, kNone}},
+};
+
+const char* const kVocoderFeatures[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_STEREO,
+                                        "hdslave:vocoder", nullptr};
+} // namespace
+
+// The id never changes once released: projects store it (SPEC 1, Format and binary).
+const clap_plugin_descriptor_t kVocoderDescriptor = {
+    CLAP_VERSION_INIT,
+    "com.hdslave.syllable",
+    "Syllable",
+    "hdslave",
+    "",
+    "",
+    "",
+    "0.1.0",
+    "A vintage-style 16-band vocoder with a routable modulator and carrier and a built-in carrier voice",
+    kVocoderFeatures};
+
+namespace
+{
+// State version 1, the format of plugin_base.cpp.
+const PluginDef kVocoderDef = {&kVocoderDescriptor, kVocoderParams, paramCountOf(kVocoderParams), kVocoderPages, 4,
+                               true,  true, 1};
+
+// Fixed per-band scatter patterns (in -1..1) that the Tolerance control scales: analog component tolerance in a
+// band's pitch (semitones) and level (dB). They never change, so a patch sounds the same every time.
+constexpr float kScatterPitchA[Vocoder::kBands] = {-0.848f, -0.590f, 0.103f, 0.257f, 0.831f, -0.007f, -0.047f, 0.234f,
+                                                   -0.876f, 0.788f,  -0.899f, 0.006f, -0.383f, 0.996f, -0.178f, 0.816f};
+constexpr float kScatterPitchS[Vocoder::kBands] = {-0.935f, 0.315f, -0.138f, -0.127f, -0.724f, 0.214f, -0.736f, -0.124f,
+                                                   -0.613f, 0.389f, 0.734f,  0.432f,  0.510f,  -0.892f, -0.792f, -0.539f};
+constexpr float kScatterGain[Vocoder::kBands] = {-0.569f, 0.038f, 0.611f, -0.797f, 0.644f, -0.910f, -0.898f, -0.124f,
+                                                 -0.659f, 0.641f, 0.844f, -0.722f, -0.966f, -0.674f, 0.922f, -0.110f};
+static_assert(Vocoder::kBands == 16, "the scatter tables list sixteen bands");
+
+constexpr float kLowBandHz = 140.0f; // the lowest analysis band center at Spread 0
+constexpr float kMakeup = 0.45f;     // overall wet-path gain (set against the test signal, see README)
+constexpr float kSibMakeup = 2.0f;   // the sibilance path's gain against the vocoded sum
+
+bool presetFromLocation(const clap_plugin_t* p, uint32_t kind, const char* location, const char* key)
+{
+    if (kind != CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN || location != nullptr || key == nullptr)
+        return false;
+    return static_cast<Vocoder*>(PluginBase::from(p))->loadPreset(key);
+}
+const clap_plugin_preset_load_t kPresetLoadExt = {presetFromLocation};
+
+inline float pickMod(int src, float l, float r, float al, float ar)
+{
+    switch (src)
+    {
+    case 0: return 0.5f * (l + r);
+    case 1: return l;
+    case 2: return r;
+    case 3: return 0.5f * (al + ar);
+    case 4: return al;
+    case 5: return ar;
+    default: return 0.5f * (l + r);
+    }
+}
+
+// Carrier source index from the Carrier parameter: 0 is the built-in voice; 1..6 pick from the inputs as pickMod does.
+inline float pickCarInput(int src, float l, float r, float al, float ar)
+{
+    return pickMod(src - 1, l, r, al, ar);
+}
+
+inline float oscSample(int wave, float t, float dt)
+{
+    if (wave == 1) // square, PolyBLEP at both edges
+    {
+        float sq = t < 0.5f ? 1.0f : -1.0f;
+        sq += polyBlep(t, dt);
+        float t2 = t + 0.5f;
+        if (t2 >= 1.0f)
+            t2 -= 1.0f;
+        sq -= polyBlep(t2, dt);
+        return sq * 0.42f;
+    }
+    if (wave == 2) // triangle
+        return (4.0f * std::fabs(t - 0.5f) - 1.0f) * 0.78f;
+    return (((t + t) - 1.0f) - polyBlep(t, dt)) * 0.72f; // saw
+}
+
+// Soft saturation for the Drive control: a rational tanh, unity small-signal gain, so Drive adds warmth without a
+// level jump. At Drive 0 the signal passes through untouched.
+inline float applyDrive(float x, float d)
+{
+    if (d <= 0.0001f)
+        return x;
+    const float pre = 1.0f + 3.0f * d;
+    const float z = x * pre;
+    const float z2 = z * z;
+    float y;
+    if (z >= 3.0f)
+        y = 1.0f;
+    else if (z <= -3.0f)
+        y = -1.0f;
+    else
+        y = z * (27.0f + z2) / (27.0f + 9.0f * z2);
+    return y / pre;
+}
+} // namespace
+
+Vocoder::Vocoder(const clap_host_t* host) : PluginBase(host, kVocoderDef)
+{
+    for (uint32_t i = 0; i < kBands; ++i)
+        levels_[i].store(0, std::memory_order_relaxed);
+}
+
+const clap_plugin_t* createVocoder(const clap_host_t* host)
+{
+    auto* v = new (std::nothrow) Vocoder(host);
+    return v ? v->clapPlugin() : nullptr;
+}
+
+// ---- Activation, parameters, reset ----------------------------------------------------------------------------
+
+bool Vocoder::onActivate(double sampleRate)
+{
+    const auto rampSamples = std::max<uint32_t>(1, static_cast<uint32_t>(sampleRate * 0.010));
+    const auto rampTicks = std::max<uint32_t>(1, static_cast<uint32_t>(sampleRate * 0.010 / kControlFrames));
+    for (Ramp* r : {&mixS_, &driveS_, &sibS_, &gainS_, &vlevelS_})
+        r->setLength(rampSamples);
+    for (Ramp* r : {&shiftT_, &spreadT_, &sharpT_, &tolT_, &attackT_, &releaseT_, &sibHzT_, &cutoffT_, &resoT_, &toneT_})
+        r->setLength(rampTicks);
+    modRoute_.fade.setLength(rampSamples);
+    carRoute_.fade.setLength(rampSamples);
+    // Fixed follower for the sibilance channel (1.5 ms attack, 25 ms release) and the tone split at 700 Hz.
+    sibAttCoef_ = 1.0f - static_cast<float>(std::exp(-1.0 / (0.0015 * sampleRate)));
+    sibRelCoef_ = 1.0f - static_cast<float>(std::exp(-1.0 / (0.025 * sampleRate)));
+    toneFcCoef_ = 1.0f - static_cast<float>(std::exp(-2.0 * 3.14159265358979 * 700.0 / sampleRate));
+    onReset();
+    return true;
+}
+
+void Vocoder::clearAudioState()
+{
+    phase_ = 0.0f;
+    rng_ = 0x1234567u;
+    clearFilters();
+}
+
+void Vocoder::clearFilters()
+{
+    for (uint32_t i = 0; i < kBands; ++i)
+    {
+        bands_.anS1[i] = bands_.anS2[i] = 0.0f;
+        bands_.syS1[i] = bands_.syS2[i] = 0.0f;
+        bands_.env[i] = 0.0f;
+    }
+    bands_.envMax = 0.0f;
+    voiceFilter_.clear();
+    sibModS1_ = sibModS2_ = sibNoiseS1_ = sibNoiseS2_ = sibEnv_ = 0.0f;
+    toneLp_ = 0.0f;
+}
+
+void Vocoder::onReset()
+{
+    const float fs = static_cast<float>(sampleRate_);
+    (void) fs;
+    mixS_.snap(valueOf(kMix));
+    driveS_.snap(valueOf(kDrive));
+    sibS_.snap(valueOf(kSibilance));
+    gainS_.snap(units::gain(valueOf(kGain)));
+    vlevelS_.snap(units::gain(valueOf(kLevel)));
+
+    shiftT_.snap(valueOf(kShift));
+    spreadT_.snap(valueOf(kSpread));
+    sharpT_.snap(valueOf(kSharp));
+    tolT_.snap(valueOf(kTolerance));
+    attackT_.snap(valueOf(kAttack));
+    releaseT_.snap(valueOf(kRelease));
+    sibHzT_.snap(valueOf(kSibFreq));
+    cutoffT_.snap(valueOf(kCutoff));
+    resoT_.snap(valueOf(kResonance));
+    toneT_.snap(valueOf(kTone));
+
+    hold_ = valueOf(kHold) >= 0.5f;
+    wave_ = static_cast<int>(valueOf(kWave) + 0.5f);
+
+    const float glide = static_cast<float>(units::glideSeconds(valueOf(kGlide)));
+    const auto pitchTicks = std::max<uint32_t>(1, static_cast<uint32_t>(glide * sampleRate_ / kControlFrames + 0.5));
+    pitchT_.setLength(pitchTicks);
+    pitchT_.snap(valueOf(kNote) + valueOf(kFine) / 100.0f);
+
+    modRoute_.cur = modRoute_.prev = static_cast<int>(valueOf(kModSrc) + 0.5f);
+    modRoute_.fade.snap(1.0f);
+    carRoute_.cur = carRoute_.prev = static_cast<int>(valueOf(kCarSrc) + 0.5f);
+    carRoute_.fade.snap(1.0f);
+
+    // Force every coefficient to be rebuilt.
+    lastShift_ = lastSpread_ = lastSharp_ = lastTol_ = 1e9f;
+    lastAttack_ = lastRelease_ = lastSibHz_ = lastCut_ = lastRes_ = lastTone_ = lastPitch_ = 1e9f;
+
+    clearAudioState();
+    tickCountdown_ = 0;
+    controlTick();
+    tickCountdown_ = kControlFrames;
+}
+
+void Vocoder::onParamChanged(uint32_t index, double value)
+{
+    switch (param(index).id)
+    {
+    case kModSrc: setRoute(modRoute_, static_cast<int>(value + 0.5)); break;
+    case kCarSrc: setRoute(carRoute_, static_cast<int>(value + 0.5)); break;
+    case kShift: shiftT_.setTarget(static_cast<float>(value)); break;
+    case kSpread: spreadT_.setTarget(static_cast<float>(value)); break;
+    case kSharp: sharpT_.setTarget(static_cast<float>(value)); break;
+    case kMix: mixS_.setTarget(static_cast<float>(value)); break;
+    case kAttack: attackT_.setTarget(static_cast<float>(value)); break;
+    case kRelease: releaseT_.setTarget(static_cast<float>(value)); break;
+    case kHold: hold_ = value >= 0.5; break;
+    case kSibilance: sibS_.setTarget(static_cast<float>(value)); break;
+    case kSibFreq: sibHzT_.setTarget(static_cast<float>(value)); break;
+    case kWave: wave_ = static_cast<int>(value + 0.5); break;
+    case kNote:
+        pitchT_.setTarget(static_cast<float>(value) + valueOf(kFine) / 100.0f);
+        break;
+    case kFine:
+        pitchT_.setTarget(valueOf(kNote) + static_cast<float>(value) / 100.0f);
+        break;
+    case kCutoff: cutoffT_.setTarget(static_cast<float>(value)); break;
+    case kResonance: resoT_.setTarget(static_cast<float>(value)); break;
+    case kGlide:
+    {
+        const float glide = static_cast<float>(units::glideSeconds(value));
+        pitchT_.setLength(std::max<uint32_t>(1, static_cast<uint32_t>(glide * sampleRate_ / kControlFrames + 0.5)));
+        break;
+    }
+    case kLevel: vlevelS_.setTarget(units::gain(value)); break;
+    case kDrive: driveS_.setTarget(static_cast<float>(value)); break;
+    case kTone: toneT_.setTarget(static_cast<float>(value)); break;
+    case kGain: gainS_.setTarget(units::gain(value)); break;
+    case kTolerance: tolT_.setTarget(static_cast<float>(value)); break;
+    default: break;
+    }
+}
+
+void Vocoder::setRoute(Route& r, int source)
+{
+    if (source == r.cur)
+        return;
+    r.prev = r.cur;
+    r.cur = source;
+    r.fade.snap(0.0f);
+    r.fade.setTarget(1.0f);
+}
+
+// ---- Control rate (every 16 frames) ----------------------------------------------------------------------------
+
+void Vocoder::updateBankCoefficients(float shift, float spread, float sharp, float tolerance)
+{
+    const float fs = static_cast<float>(sampleRate_);
+    const float spanOct = 3.0f + 3.5f * spread; // total bank span in octaves: 3 .. 6.5
+    const float stepOct = spanOct / static_cast<float>(kBands - 1);
+    const float q = 2.5f * std::exp2(2.4f * sharp); // band Q: 2.5 .. 13.2
+    const float k = 1.0f / q;
+    const float maxF = 0.42f * fs;
+    const float shiftOct = shift / 12.0f;
+    const float scatterOct = tolerance * 1.8f / 12.0f; // +-1.8 semitones at Tolerance 1
+    const float scatterGain = tolerance * 1.5f * 0.1660964f; // +-1.5 dB at Tolerance 1
+
+    for (uint32_t i = 0; i < kBands; ++i)
+    {
+        const float base = static_cast<float>(i) * stepOct;
+        float fA = kLowBandHz * std::exp2(base + kScatterPitchA[i] * scatterOct);
+        float fS = kLowBandHz * std::exp2(base + shiftOct + kScatterPitchS[i] * scatterOct);
+        fA = std::min(std::max(fA, 20.0f), maxF);
+        fS = std::min(std::max(fS, 20.0f), maxF);
+        const float gA = std::tan(kPi * fA / fs);
+        bands_.anA1[i] = 1.0f / (1.0f + gA * (gA + k));
+        bands_.anA2[i] = gA * bands_.anA1[i];
+        bands_.anA3[i] = gA * bands_.anA2[i];
+        const float gS = std::tan(kPi * fS / fs);
+        bands_.syA1[i] = 1.0f / (1.0f + gS * (gS + k));
+        bands_.syA2[i] = gS * bands_.syA1[i];
+        bands_.syA3[i] = gS * bands_.syA2[i];
+        // Band level trim: constant-Q bands gain energy with frequency (about +4 dB per octave on white noise).
+        // A -0.33 power-of-two slope across the bank balances the spectrum, the way the trimmers on an analog
+        // vocoder did.
+        const float tilt = std::exp2(-0.33f * base);
+        bands_.gain[i] = kMakeup * tilt * std::exp2(kScatterGain[i] * scatterGain);
+    }
+}
+
+void Vocoder::updateVoiceTuning(float cutoff, float resonance)
+{
+    const float fs = static_cast<float>(sampleRate_);
+    const float c = std::min(std::max(cutoff, 20.0f), 0.45f * fs);
+    voiceTune_.set(c, resonance, fs);
+}
+
+void Vocoder::controlTick()
+{
+    const float shift = shiftT_.next();
+    const float spread = spreadT_.next();
+    const float sharp = sharpT_.next();
+    const float tol = tolT_.next();
+    const float attack = attackT_.next();
+    const float release = releaseT_.next();
+    const float sibHzV = sibHzT_.next();
+    const float cutV = cutoffT_.next();
+    const float resV = resoT_.next();
+    const float toneV = toneT_.next();
+    const float pitch = pitchT_.next();
+
+    if (shift != lastShift_ || spread != lastSpread_ || sharp != lastSharp_ || tol != lastTol_)
+    {
+        lastShift_ = shift;
+        lastSpread_ = spread;
+        lastSharp_ = sharp;
+        lastTol_ = tol;
+        updateBankCoefficients(shift, spread, sharp, tol);
+    }
+    if (attack != lastAttack_ || release != lastRelease_)
+    {
+        lastAttack_ = attack;
+        lastRelease_ = release;
+        attCoef_ = 1.0f - static_cast<float>(std::exp(-1.0 / (units::attackSeconds(attack) * sampleRate_)));
+        relCoef_ = 1.0f - static_cast<float>(std::exp(-1.0 / (units::releaseSeconds(release) * sampleRate_)));
+    }
+    if (sibHzV != lastSibHz_)
+    {
+        lastSibHz_ = sibHzV;
+        const float fs = static_cast<float>(sampleRate_);
+        const float f = std::min(static_cast<float>(units::sibilanceHz(sibHzV)), 0.45f * fs);
+        const float g = std::tan(kPi * f / fs);
+        const float k = 1.41421356f;
+        sibK_ = k;
+        sibA1_ = 1.0f / (1.0f + g * (g + k));
+        sibA2_ = g * sibA1_;
+        sibA3_ = g * sibA2_;
+    }
+    if (cutV != lastCut_ || resV != lastRes_)
+    {
+        lastCut_ = cutV;
+        lastRes_ = resV;
+        updateVoiceTuning(static_cast<float>(units::hz(cutV)), resV);
+    }
+    if (toneV != lastTone_)
+    {
+        lastTone_ = toneV;
+        const float db = (toneV - 0.5f) * 12.0f;
+        toneLowGain_ = std::exp2(db * 0.1660964f);
+        toneHighGain_ = 1.0f / toneLowGain_;
+    }
+    if (pitch != lastPitch_)
+    {
+        lastPitch_ = pitch;
+        const float f = 440.0f * std::exp2((pitch - 69.0f) / 12.0f);
+        voiceInc_ = std::min(std::max(f / static_cast<float>(sampleRate_), 1.0e-5f), 0.45f);
+    }
+    float m = sibEnv_;
+    for (uint32_t i = 0; i < kBands; ++i)
+        m = std::max(m, bands_.env[i]);
+    bands_.envMax = m;
+}
+
+// ---- The band bank: one control segment of up to 16 frames -----------------------------------------------------
+//
+// Each band is a topology-preserving state-variable filter (band-pass output). On ARM the 16 bands run four lanes
+// at a time: the analysis filters and their envelope followers fill a 16 x 16 gain scratch, then the synthesis
+// filters read it. Coefficients and states stay in registers for the whole segment.
+
+void Vocoder::processSegment(const float* mod, const float* carrier, float* wet, uint32_t n)
+{
+    for (uint32_t k = 0; k < n; ++k)
+        wet[k] = 0.0f;
+#if defined(__ARM_NEON)
+    const float32x4_t attv = vdupq_n_f32(attCoef_);
+    const float32x4_t relv = vdupq_n_f32(relCoef_);
+    const float32x4_t two = vdupq_n_f32(2.0f);
+    const bool hold = hold_;
+    for (uint32_t b = 0; b < kBands; b += 4)
+    {
+        // ---- analysis ----
+        {
+            const float32x4_t a1 = vld1q_f32(&bands_.anA1[b]);
+            const float32x4_t a2 = vld1q_f32(&bands_.anA2[b]);
+            const float32x4_t a3 = vld1q_f32(&bands_.anA3[b]);
+            float32x4_t s1 = vld1q_f32(&bands_.anS1[b]);
+            float32x4_t s2 = vld1q_f32(&bands_.anS2[b]);
+            float32x4_t env = vld1q_f32(&bands_.env[b]);
+            const float32x4_t gg = vld1q_f32(&bands_.gain[b]);
+            for (uint32_t k = 0; k < n; ++k)
+            {
+                const float32x4_t x = vdupq_n_f32(mod[k]);
+                const float32x4_t v3 = vsubq_f32(x, s2);
+                const float32x4_t v1 = vaddq_f32(vmulq_f32(a1, s1), vmulq_f32(a2, v3));
+                const float32x4_t v2 = vaddq_f32(vaddq_f32(s2, vmulq_f32(a2, s1)), vmulq_f32(a3, v3));
+                s1 = vsubq_f32(vmulq_f32(two, v1), s1);
+                s2 = vsubq_f32(vmulq_f32(two, v2), s2);
+                if (! hold)
+                {
+                    // env and r are both non-negative, so their IEEE bit patterns order like the floats:
+                    // an unsigned integer compare gives the one-instruction NEON mask.
+                    const float32x4_t r = vabsq_f32(v1);
+                    const uint32x4_t gt = vcgtq_u32(vreinterpretq_u32_f32(r), vreinterpretq_u32_f32(env));
+                    const float32x4_t c = vbslq_f32(gt, attv, relv);
+                    env = vmlaq_f32(env, c, vsubq_f32(r, env));
+                }
+                vst1q_f32(&envScratch_[k][b], vmulq_f32(env, gg));
+            }
+            vst1q_f32(&bands_.anS1[b], s1);
+            vst1q_f32(&bands_.anS2[b], s2);
+            vst1q_f32(&bands_.env[b], env);
+        }
+        // ---- synthesis ----
+        {
+            const float32x4_t a1 = vld1q_f32(&bands_.syA1[b]);
+            const float32x4_t a2 = vld1q_f32(&bands_.syA2[b]);
+            const float32x4_t a3 = vld1q_f32(&bands_.syA3[b]);
+            float32x4_t s1 = vld1q_f32(&bands_.syS1[b]);
+            float32x4_t s2 = vld1q_f32(&bands_.syS2[b]);
+            for (uint32_t k = 0; k < n; ++k)
+            {
+                const float32x4_t y = vdupq_n_f32(carrier[k]);
+                const float32x4_t v3 = vsubq_f32(y, s2);
+                const float32x4_t v1 = vaddq_f32(vmulq_f32(a1, s1), vmulq_f32(a2, v3));
+                const float32x4_t v2 = vaddq_f32(vaddq_f32(s2, vmulq_f32(a2, s1)), vmulq_f32(a3, v3));
+                s1 = vsubq_f32(vmulq_f32(two, v1), s1);
+                s2 = vsubq_f32(vmulq_f32(two, v2), s2);
+                const float32x4_t acc = vmulq_f32(v1, vld1q_f32(&envScratch_[k][b]));
+                float32x2_t sum2 = vadd_f32(vget_low_f32(acc), vget_high_f32(acc));
+                sum2 = vpadd_f32(sum2, sum2);
+                wet[k] += vget_lane_f32(sum2, 0);
+            }
+            vst1q_f32(&bands_.syS1[b], s1);
+            vst1q_f32(&bands_.syS2[b], s2);
+        }
+    }
+#else
+    const bool hold = hold_;
+    for (uint32_t i = 0; i < kBands; ++i)
+    {
+        const float a1 = bands_.anA1[i], a2 = bands_.anA2[i], a3 = bands_.anA3[i];
+        const float sa1 = bands_.syA1[i], sa2 = bands_.syA2[i], sa3 = bands_.syA3[i];
+        const float g = bands_.gain[i];
+        float s1 = bands_.anS1[i], s2 = bands_.anS2[i];
+        float ss1 = bands_.syS1[i], ss2 = bands_.syS2[i];
+        float env = bands_.env[i];
+        for (uint32_t k = 0; k < n; ++k)
+        {
+            const float x = mod[k];
+            const float v3 = x - s2;
+            const float v1 = a1 * s1 + a2 * v3;
+            const float v2 = s2 + a2 * s1 + a3 * v3;
+            s1 = 2.0f * v1 - s1;
+            s2 = 2.0f * v2 - s2;
+            if (! hold)
+            {
+                const float r = v1 < 0.0f ? -v1 : v1;
+                const float c = r > env ? attCoef_ : relCoef_;
+                env += c * (r - env);
+            }
+            const float y = carrier[k];
+            const float y3 = y - ss2;
+            const float w1 = sa1 * ss1 + sa2 * y3;
+            const float w2 = ss2 + sa2 * ss1 + sa3 * y3;
+            ss1 = 2.0f * w1 - ss1;
+            ss2 = 2.0f * w2 - ss2;
+            wet[k] += w1 * env * g;
+        }
+        bands_.anS1[i] = s1;
+        bands_.anS2[i] = s2;
+        bands_.syS1[i] = ss1;
+        bands_.syS2[i] = ss2;
+        bands_.env[i] = env;
+    }
+#endif
+}
+
+// ---- One span between events ------------------------------------------------------------------------------------
+
+void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const float* inR, const float* auxL,
+                         const float* auxR, float* outL, float* outR)
+{
+    uint32_t pos = from;
+    while (pos < to)
+    {
+        if (tickCountdown_ == 0)
+        {
+            controlTick();
+            tickCountdown_ = kControlFrames;
+        }
+        const uint32_t n = std::min<uint32_t>(to - pos, tickCountdown_);
+
+        for (uint32_t k = 0; k < n; ++k)
+        {
+            const uint32_t i = pos + k;
+            const float l = inL[i], r = inR[i];
+            const float al = auxL ? auxL[i] : 0.0f;
+            const float ar = auxR ? auxR[i] : 0.0f;
+
+            // Modulator source
+            float mod;
+            if (modRoute_.fade.settled())
+                mod = pickMod(modRoute_.cur, l, r, al, ar);
+            else
+            {
+                const float f = modRoute_.fade.next();
+                const float cv = pickMod(modRoute_.cur, l, r, al, ar);
+                const float pv = pickMod(modRoute_.prev, l, r, al, ar);
+                mod = pv + f * (cv - pv);
+            }
+
+            // Carrier source; the built-in voice runs whenever it is the carrier or part of a crossfade.
+            const bool fading = ! carRoute_.fade.settled();
+            const bool needVoice = carRoute_.cur == 0 || (fading && carRoute_.prev == 0);
+            float voice = 0.0f;
+            if (needVoice)
+            {
+                phase_ += voiceInc_;
+                if (phase_ >= 1.0f)
+                    phase_ -= 1.0f;
+                const float osc = oscSample(wave_, phase_, voiceInc_);
+                float low, band, high;
+                voiceFilter_.run(voiceTune_, osc, low, band, high);
+                voice = low * vlevelS_.next();
+            }
+            float car;
+            if (! fading)
+                car = carRoute_.cur == 0 ? voice : pickCarInput(carRoute_.cur, l, r, al, ar);
+            else
+            {
+                const float f = carRoute_.fade.next();
+                const float cv = carRoute_.cur == 0 ? voice : pickCarInput(carRoute_.cur, l, r, al, ar);
+                const float pv = carRoute_.prev == 0 ? voice : pickCarInput(carRoute_.prev, l, r, al, ar);
+                car = pv + f * (cv - pv);
+            }
+            modBuf_[k] = mod;
+            carBuf_[k] = car;
+
+            // Sibilance: high-passed modulator drives a follower, which opens filtered noise.
+            float v3 = mod - sibModS2_;
+            const float v1 = sibA1_ * sibModS1_ + sibA2_ * v3;
+            const float v2 = sibModS2_ + sibA2_ * sibModS1_ + sibA3_ * v3;
+            sibModS1_ = 2.0f * v1 - sibModS1_;
+            sibModS2_ = 2.0f * v2 - sibModS2_;
+            const float hp = mod - sibK_ * v1 - v2;
+            const float rect = hp < 0.0f ? -hp : hp;
+            if (! hold_)
+            {
+                const float c = rect > sibEnv_ ? sibAttCoef_ : sibRelCoef_;
+                sibEnv_ += c * (rect - sibEnv_);
+            }
+            rng_ = rng_ * 1664525u + 1013904223u;
+            const float noise = static_cast<float>(static_cast<int32_t>(rng_)) * (1.0f / 2147483648.0f);
+            v3 = noise - sibNoiseS2_;
+            const float n1 = sibA1_ * sibNoiseS1_ + sibA2_ * v3;
+            const float n2 = sibNoiseS2_ + sibA2_ * sibNoiseS1_ + sibA3_ * v3;
+            sibNoiseS1_ = 2.0f * n1 - sibNoiseS1_;
+            sibNoiseS2_ = 2.0f * n2 - sibNoiseS2_;
+            const float nhp = noise - sibK_ * n1 - n2;
+            sibBuf_[k] = nhp * sibEnv_ * kSibMakeup * sibS_.next();
+        }
+
+        processSegment(modBuf_, carBuf_, wetBuf_, n);
+
+        for (uint32_t k = 0; k < n; ++k)
+        {
+            const uint32_t i = pos + k;
+            float wet = wetBuf_[k] + sibBuf_[k];
+            wet = applyDrive(wet, driveS_.next());
+            toneLp_ += toneFcCoef_ * (wet - toneLp_);
+            wet = toneLowGain_ * toneLp_ + toneHighGain_ * (wet - toneLp_);
+            wet *= gainS_.next();
+            const float dryL = inL[i], dryR = inR[i]; // read before writing: the buffers may be shared
+            const float mix = mixS_.next();
+            const float yL = dryL + mix * (wet - dryL);
+            const float yR = dryR + mix * (wet - dryR);
+            if (outR)
+            {
+                outL[i] = yL;
+                outR[i] = yR;
+            }
+            else
+                outL[i] = 0.5f * (yL + yR);
+        }
+        tickCountdown_ -= n;
+        pos += n;
+    }
+}
+
+void Vocoder::publishLevels()
+{
+    bool changed = false;
+    for (uint32_t i = 0; i < kBands; ++i)
+    {
+        float d = __builtin_sqrtf(bands_.env[i] * 5.0f);
+        if (! (d >= 0.0f))
+            d = 0.0f;
+        if (d > 1.0f)
+            d = 1.0f;
+        const uint8_t lv = static_cast<uint8_t>(d * 255.0f + 0.5f);
+        if (lv != shownLevels_[i])
+        {
+            shownLevels_[i] = lv;
+            levels_[i].store(lv, std::memory_order_relaxed);
+            changed = true;
+        }
+    }
+    if (changed && screenOpen_.load(std::memory_order_relaxed))
+        screenChanged();
+}
+
+// ---- Process ---------------------------------------------------------------------------------------------------
+
+clap_process_status Vocoder::onProcess(const clap_process_t* p)
+{
+    if (p->audio_inputs_count < 1 || p->audio_outputs_count < 1 || ! p->audio_inputs[0].data32 ||
+        ! p->audio_outputs[0].data32 || p->audio_inputs[0].channel_count < 1 || p->audio_outputs[0].channel_count < 1)
+        return CLAP_PROCESS_ERROR;
+    const auto& in = p->audio_inputs[0];
+    const auto& out = p->audio_outputs[0];
+    const uint32_t frames = p->frames_count;
+    if (frames == 0)
+        return CLAP_PROCESS_CONTINUE;
+    if (frames > kMaxFrames)
+        return CLAP_PROCESS_ERROR;
+
+    const float* inL = in.data32[0];
+    const float* inR = in.channel_count > 1 ? in.data32[1] : inL;
+    float* outL = out.data32[0];
+    float* outR = out.channel_count > 1 ? out.data32[1] : nullptr;
+    const float* auxL = nullptr;
+    const float* auxR = nullptr;
+    if (p->audio_inputs_count > 1 && p->audio_inputs[1].data32 && p->audio_inputs[1].channel_count > 0)
+    {
+        auxL = p->audio_inputs[1].data32[0];
+        auxR = p->audio_inputs[1].channel_count > 1 ? p->audio_inputs[1].data32[1] : auxL;
+    }
+
+    // Is the whole block's input silent (SPEC 11: every sample at most 1e-6)?
+    float inPeak = 0.0f;
+    for (uint32_t i = 0; i < frames; ++i)
+    {
+        float a = inL[i] < 0.0f ? -inL[i] : inL[i];
+        inPeak = a > inPeak ? a : inPeak;
+        if (inR != inL)
+        {
+            a = inR[i] < 0.0f ? -inR[i] : inR[i];
+            inPeak = a > inPeak ? a : inPeak;
+        }
+        if (auxL)
+        {
+            a = auxL[i] < 0.0f ? -auxL[i] : auxL[i];
+            inPeak = a > inPeak ? a : inPeak;
+            if (auxR != auxL)
+            {
+                a = auxR[i] < 0.0f ? -auxR[i] : auxR[i];
+                inPeak = a > inPeak ? a : inPeak;
+            }
+        }
+    }
+    const bool silentInput = inPeak <= 1.0e-6f;
+
+    // Idle: silent input and envelopes already down. Freeze everything (the oscillator phase too) and let the host
+    // stop calling process. Both a host that keeps calling and one that sleeps from here sound identical on wake.
+    if (silentInput && quietEnough())
+    {
+        for (uint32_t i = 0; i < frames; ++i)
+        {
+            outL[i] = 0.0f;
+            if (outR)
+                outR[i] = 0.0f;
+        }
+        slices(p, [](uint32_t, uint32_t) {}, [&](const clap_event_header_t* e) { paramEvent(e); });
+        clearFilters();
+        publishLevels();
+        return CLAP_PROCESS_SLEEP;
+    }
+
+    slices(
+        p,
+        [&](uint32_t from, uint32_t to) { renderSpan(from, to, inL, inR, auxL, auxR, outL, outR); },
+        [&](const clap_event_header_t* e) { paramEvent(e); });
+
+    float m = sibEnv_;
+    for (uint32_t i = 0; i < kBands; ++i)
+        m = std::max(m, bands_.env[i]);
+    bands_.envMax = m;
+    publishLevels();
+    return CLAP_PROCESS_CONTINUE;
+}
+
+// ---- Screen open/close flags (main thread) ---------------------------------------------------------------------
+
+void Vocoder::screenOpened()
+{
+    screenOpen_.store(true, std::memory_order_relaxed);
+    screenRendered();
+}
+
+void Vocoder::screenClosed()
+{
+    screenOpen_.store(false, std::memory_order_relaxed);
+    screenRendered();
+}
+
+// ---- Presets ---------------------------------------------------------------------------------------------------
+
+bool Vocoder::loadPreset(const char* key)
+{
+    for (uint32_t i = 0; i < kVocoderPresetCount; ++i)
+        if (! std::strcmp(kVocoderPresets[i].key, key))
+        {
+            setAllFromMain(kVocoderPresets[i].values);
+            if (hostParams_)
+                hostParams_->rescan(host_, CLAP_PARAM_RESCAN_VALUES);
+            if (hostPresetLoad_)
+                hostPresetLoad_->loaded(host_, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr, key);
+            return true;
+        }
+    if (hostPresetLoad_)
+        hostPresetLoad_->on_error(host_, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr, key, 0, "no such preset");
+    return false;
+}
+
+const void* Vocoder::onExtension(const char* id)
+{
+    if (! std::strcmp(id, CLAP_EXT_PRESET_LOAD) || ! std::strcmp(id, CLAP_EXT_PRESET_LOAD_COMPAT))
+        return &kPresetLoadExt;
+    if (! std::strcmp(id, SIXTEEN_EXT_SCREEN))
+        return &VocoderScreen::kVersion2;
+    if (! std::strcmp(id, SIXTEEN_EXT_SCREEN_V1))
+        return &VocoderScreen::kVersion1;
+    return nullptr;
+}
+
+} // namespace syl

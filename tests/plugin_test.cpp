@@ -1,0 +1,1271 @@
+// SPDX-License-Identifier: MIT
+// Exercise the CLAP module: parameters, routing, block size, state, presets, screen, sleep and demo renders.
+#include "wav.h"
+
+#include <clap/clap.h>
+#include <sixteen/screen.h>
+#include <sixteen/screen-v1.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <dlfcn.h>
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace
+{
+void check(bool ok, const char* what)
+{
+    if (! ok)
+    {
+        std::fprintf(stderr, "FAIL: %s\n", what);
+        std::exit(1);
+    }
+}
+
+// ---- A minimal CLAP host ---------------------------------------------------------------------------------------
+
+std::atomic<int> gRedraws{0};
+void requestRedraw(const void*)
+{
+    gRedraws.fetch_add(1, std::memory_order_relaxed);
+}
+void noop(const clap_host_t*) {}
+const sixteen_host_screen_t kHostScreen{sizeof(sixteen_host_screen_t), SIXTEEN_SCREEN_VERSION, requestRedraw};
+const void* getExtension(const clap_host_t*, const char* id)
+{
+    if (! std::strcmp(id, SIXTEEN_EXT_SCREEN_HOST))
+        return &kHostScreen;
+    return nullptr;
+}
+const clap_host_t kHost{CLAP_VERSION_INIT, nullptr, "syllable-test", "test", "", "1", getExtension, noop, noop, noop};
+
+const clap_plugin_entry_t* gEntry = nullptr;
+const clap_plugin_factory_t* gFactory = nullptr;
+
+struct OutEvents
+{
+    clap_output_events_t list;
+    struct Sig
+    {
+        uint16_t type;
+        clap_id id;
+        double value;
+    };
+    std::vector<Sig> sigs;
+    static bool push(const clap_output_events_t* l, const clap_event_header_t* e)
+    {
+        auto* o = static_cast<OutEvents*>(l->ctx);
+        if (e->type == CLAP_EVENT_PARAM_VALUE)
+        {
+            const auto* v = reinterpret_cast<const clap_event_param_value_t*>(e);
+            o->sigs.push_back({e->type, v->param_id, v->value});
+        }
+        else if (e->type == CLAP_EVENT_PARAM_GESTURE_BEGIN || e->type == CLAP_EVENT_PARAM_GESTURE_END)
+        {
+            const auto* g = reinterpret_cast<const clap_event_param_gesture_t*>(e);
+            o->sigs.push_back({e->type, g->param_id, 0});
+        }
+        return true;
+    }
+    OutEvents() : list{this, &OutEvents::push} {}
+};
+
+struct InEvents
+{
+    clap_input_events_t list;
+    const clap_event_param_value_t* ev;
+    uint32_t count;
+    static uint32_t size(const clap_input_events_t* l) { return static_cast<const InEvents*>(l->ctx)->count; }
+    static const clap_event_header_t* get(const clap_input_events_t* l, uint32_t i)
+    {
+        return reinterpret_cast<const clap_event_header_t*>(&static_cast<const InEvents*>(l->ctx)->ev[i]);
+    }
+};
+
+struct Instance
+{
+    const clap_plugin_t* p = nullptr;
+    const clap_plugin_params_t* params = nullptr;
+    const clap_plugin_state_t* state = nullptr;
+    const clap_plugin_audio_ports_t* ports = nullptr;
+    const clap_plugin_remote_controls_t* pages = nullptr;
+    const clap_plugin_preset_load_t* presetLoad = nullptr;
+    const sixteen_plugin_screen_t* screen = nullptr;
+    const sixteen_plugin_screen_v1_t* screenV1 = nullptr;
+    bool active = false;
+    bool processing = false;
+
+    Instance()
+    {
+        p = gFactory->create_plugin(gFactory, &kHost, "com.hdslave.syllable");
+        check(p != nullptr, "create Syllable");
+        check(p->init(p), "init");
+        params = static_cast<const clap_plugin_params_t*>(p->get_extension(p, CLAP_EXT_PARAMS));
+        state = static_cast<const clap_plugin_state_t*>(p->get_extension(p, CLAP_EXT_STATE));
+        ports = static_cast<const clap_plugin_audio_ports_t*>(p->get_extension(p, CLAP_EXT_AUDIO_PORTS));
+        pages = static_cast<const clap_plugin_remote_controls_t*>(p->get_extension(p, CLAP_EXT_REMOTE_CONTROLS));
+        presetLoad = static_cast<const clap_plugin_preset_load_t*>(p->get_extension(p, CLAP_EXT_PRESET_LOAD));
+        screen = static_cast<const sixteen_plugin_screen_t*>(p->get_extension(p, SIXTEEN_EXT_SCREEN));
+        screenV1 = static_cast<const sixteen_plugin_screen_v1_t*>(p->get_extension(p, SIXTEEN_EXT_SCREEN_V1));
+        check(params && state && ports && pages && presetLoad && screen && screenV1, "extensions");
+    }
+    ~Instance()
+    {
+        if (! p)
+            return;
+        if (processing)
+            p->stop_processing(p);
+        if (active)
+            p->deactivate(p);
+        p->destroy(p);
+    }
+    void activate()
+    {
+        check(! active, "already active");
+        check(p->activate(p, 44100.0, 1, 64), "activate");
+        active = true;
+    }
+    void deactivate()
+    {
+        if (! active)
+            return;
+        if (processing)
+        {
+            p->stop_processing(p);
+            processing = false;
+        }
+        p->deactivate(p);
+        active = false;
+    }
+    uint32_t count() const { return params->count(p); }
+    double value(clap_id id) const
+    {
+        double v = 0;
+        check(params->get_value(p, id, &v), "get_value");
+        return v;
+    }
+    void set(clap_id id, double v)
+    {
+        clap_event_param_value_t e{};
+        e.header.size = sizeof e;
+        e.header.time = 0;
+        e.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        e.header.type = CLAP_EVENT_PARAM_VALUE;
+        e.param_id = id;
+        e.value = v;
+        InEvents in{{nullptr, &InEvents::size, &InEvents::get}, &e, 1};
+        in.list.ctx = &in;
+        OutEvents out;
+        params->flush(p, &in.list, &out.list);
+    }
+    bool preset(const char* key)
+    {
+        return presetLoad->from_location(p, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr, key);
+    }
+    std::vector<uint8_t> saveState() const
+    {
+        struct Stream
+        {
+            clap_ostream_t s;
+            std::vector<uint8_t>* out;
+            static int64_t write(const clap_ostream_t* st, const void* data, uint64_t n)
+            {
+                auto* d = static_cast<const uint8_t*>(data);
+                static_cast<Stream*>(st->ctx)->out->insert(static_cast<Stream*>(st->ctx)->out->end(), d, d + n);
+                return static_cast<int64_t>(n);
+            }
+        } st{{nullptr, &Stream::write}, nullptr};
+        std::vector<uint8_t> bytes;
+        st.out = &bytes;
+        st.s.ctx = &st;
+        check(state->save(p, &st.s), "state save");
+        return bytes;
+    }
+    void loadState(const std::vector<uint8_t>& bytes)
+    {
+        struct Stream
+        {
+            clap_istream_t s;
+            const std::vector<uint8_t>* in;
+            size_t at = 0;
+            static int64_t read(const clap_istream_t* st, void* data, uint64_t n)
+            {
+                auto* x = static_cast<Stream*>(st->ctx);
+                const size_t count = std::min<size_t>(n, x->in->size() - x->at);
+                std::memcpy(data, x->in->data() + x->at, count);
+                x->at += count;
+                return static_cast<int64_t>(count);
+            }
+        } st{{nullptr, &Stream::read}, &bytes, 0};
+        st.s.ctx = &st;
+        check(state->load(p, &st.s), "state load");
+    }
+};
+
+struct Event
+{
+    uint64_t frame;
+    clap_id id;
+    double value;
+};
+
+struct Spec
+{
+    uint64_t frames = 0;
+    std::function<float(uint64_t, int, int)> sig; // (frame, channel 0/1, port 0 main / 1 aux)
+    std::vector<std::pair<uint64_t, uint64_t>> spans; // empty: sound everywhere
+    bool aux = true;
+    std::vector<Event> events;
+    std::vector<uint32_t> blocks; // cycle of block sizes; empty: 64
+    int64_t steadyBase = 0;
+};
+
+struct Run
+{
+    std::vector<float> l, r;
+    int sleeps = 0;
+    int continues = 0;
+};
+
+float signalAt(const Spec& s, uint64_t f, int ch, int port)
+{
+    if (! s.sig)
+        return 0.0f;
+    if (s.spans.empty())
+        return s.sig(f, ch, port);
+    for (const auto& sp : s.spans)
+        if (f >= sp.first && f < sp.second)
+            return s.sig(f, ch, port);
+    return 0.0f;
+}
+
+Run render(Instance& in, const Spec& s)
+{
+    check(in.active, "render needs an active instance");
+    Run run;
+    run.l.assign(s.frames, 0.0f);
+    run.r.assign(s.frames, 0.0f);
+    std::vector<Event> events = s.events;
+    std::sort(events.begin(), events.end(), [](const Event& a, const Event& b) { return a.frame < b.frame; });
+    size_t evAt = 0;
+    uint64_t pos = 0;
+    size_t blockAt = 0;
+    OutEvents out;
+    while (pos < s.frames)
+    {
+        uint32_t n = 64;
+        if (! s.blocks.empty())
+        {
+            n = s.blocks[blockAt++ % s.blocks.size()];
+            n = std::max<uint32_t>(1, std::min<uint32_t>(64, n));
+        }
+        n = static_cast<uint32_t>(std::min<uint64_t>(n, s.frames - pos));
+        if (! in.processing)
+        {
+            check(in.p->start_processing(in.p), "start_processing");
+            in.processing = true;
+        }
+        alignas(16) float inL[64], inR[64], auxL[64], auxR[64], outL[64], outR[64];
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            inL[i] = signalAt(s, pos + i, 0, 0);
+            inR[i] = signalAt(s, pos + i, 1, 0);
+            auxL[i] = s.aux ? signalAt(s, pos + i, 0, 1) : 0.0f;
+            auxR[i] = s.aux ? signalAt(s, pos + i, 1, 1) : 0.0f;
+            outL[i] = outR[i] = 0.0f;
+        }
+        float* inLp[2] = {inL, inR};
+        float* auxLp[2] = {auxL, auxR};
+        float* outLp[2] = {outL, outR};
+        clap_audio_buffer_t inputs[2]{};
+        inputs[0].data32 = inLp;
+        inputs[0].channel_count = 2;
+        inputs[1].data32 = auxLp;
+        inputs[1].channel_count = 2;
+        clap_audio_buffer_t outputs[1]{};
+        outputs[0].data32 = outLp;
+        outputs[0].channel_count = 2;
+        std::vector<clap_event_param_value_t> evs;
+        while (evAt < events.size() && events[evAt].frame < pos + n)
+        {
+            const Event& e = events[evAt++];
+            clap_event_param_value_t pe{};
+            pe.header.size = sizeof pe;
+            pe.header.time = static_cast<uint32_t>(e.frame - pos);
+            pe.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+            pe.header.type = CLAP_EVENT_PARAM_VALUE;
+            pe.param_id = e.id;
+            pe.value = e.value;
+            evs.push_back(pe);
+        }
+        InEvents ie{{nullptr, &InEvents::size, &InEvents::get}, evs.data(), static_cast<uint32_t>(evs.size())};
+        ie.list.ctx = &ie;
+        clap_event_transport_t tr{};
+        tr.header.size = sizeof tr;
+        tr.header.type = CLAP_EVENT_TRANSPORT;
+        tr.flags = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_HAS_BEATS_TIMELINE | CLAP_TRANSPORT_HAS_TIME_SIGNATURE;
+        tr.tempo = 120.0;
+        tr.tsig_num = 4;
+        tr.tsig_denom = 4;
+        clap_process_t pr{};
+        pr.steady_time = s.steadyBase + static_cast<int64_t>(pos);
+        pr.frames_count = n;
+        pr.transport = &tr;
+        pr.audio_inputs = inputs;
+        pr.audio_inputs_count = s.aux ? 2 : 1;
+        pr.audio_outputs = outputs;
+        pr.audio_outputs_count = 1;
+        pr.in_events = &ie.list;
+        pr.out_events = &out.list;
+        out.sigs.clear();
+        const clap_process_status st = in.p->process(in.p, &pr);
+        check(st != CLAP_PROCESS_ERROR, "process returned ERROR");
+        if (st == CLAP_PROCESS_SLEEP)
+        {
+            ++run.sleeps;
+            in.p->stop_processing(in.p);
+            in.processing = false;
+        }
+        else
+            ++run.continues;
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            run.l[pos + i] = outL[i];
+            run.r[pos + i] = outR[i];
+        }
+        pos += n;
+    }
+    return run;
+}
+
+// ---- Measurements ----------------------------------------------------------------------------------------------
+
+double peakOf(const std::vector<float>& x, size_t from = 0, size_t to = SIZE_MAX)
+{
+    double p = 0;
+    for (size_t i = from; i < std::min(to, x.size()); ++i)
+        p = std::max(p, static_cast<double>(std::fabs(x[i])));
+    return p;
+}
+double peakOf(const Run& r, size_t from = 0, size_t to = SIZE_MAX)
+{
+    return std::max(peakOf(r.l, from, to), peakOf(r.r, from, to));
+}
+double rmsOf(const Run& r, size_t from, size_t to)
+{
+    to = std::min(to, r.l.size());
+    if (to <= from)
+        return 0;
+    double s = 0;
+    for (size_t i = from; i < to; ++i)
+        s += static_cast<double>(r.l[i]) * r.l[i];
+    return std::sqrt(s / static_cast<double>(to - from));
+}
+double maxDiff(const Run& a, const Run& b)
+{
+    double d = 0;
+    for (size_t i = 0; i < std::min(a.l.size(), b.l.size()); ++i)
+    {
+        d = std::max(d, static_cast<double>(std::fabs(a.l[i] - b.l[i])));
+        d = std::max(d, static_cast<double>(std::fabs(a.r[i] - b.r[i])));
+    }
+    return d;
+}
+double goertzel(const std::vector<float>& x, size_t from, size_t len, double freq, double fs = 44100.0)
+{
+    if (from + len > x.size())
+        return 0;
+    const double w = 2.0 * 3.141592653589793 * freq / fs;
+    const double c = 2.0 * std::cos(w);
+    double s1 = 0, s2 = 0;
+    for (size_t i = 0; i < len; ++i)
+    {
+        const double s0 = x[from + i] + c * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+    }
+    return (s1 * s1 + s2 * s2 - c * s1 * s2) / (static_cast<double>(len) * len);
+}
+
+float testSignal(uint64_t f, int ch, int port)
+{
+    if (port != 0)
+        return 0.0f;
+    uint64_t x = f * 0x9E3779B97F4A7C15ull + static_cast<uint64_t>(ch) * 0xBF58476D1CE4E5B9ull;
+    x ^= x >> 31;
+    x *= 0x94D049BB133111EBull;
+    x ^= x >> 29;
+    const double noise = static_cast<double>(x >> 11) / 9007199254740992.0 * 2 - 1;
+    const double t = static_cast<double>(f) / 44100.0;
+    return static_cast<float>(0.25 * std::sin(6.283185307179586 * 220.5 * t + ch * 0.7) +
+                              0.15 * std::sin(6.283185307179586 * 1375.0 * t) + 0.08 * noise);
+}
+
+// A synthetic "talking" modulator: a pulse train through moving formant resonators with syllable envelopes and
+// occasional sibilance noise. Deterministic, so the demo renders are repeatable.
+std::vector<float> makeTalk(size_t frames)
+{
+    std::vector<float> out(frames);
+    // formant state (three band-pass resonators per vowel target, glided)
+    double f1[3] = {700, 1200, 2600};
+    double s1[3] = {0, 0, 0}, s2[3] = {0, 0, 0};
+    // three vowel targets cycling with a syllable envelope
+    const double vowels[3][3] = {{730, 1090, 2440}, {270, 2290, 3010}, {530, 1840, 2480}};
+    const size_t syl = 13230; // 300 ms syllables
+    for (size_t i = 0; i < frames; ++i)
+    {
+        const double t = static_cast<double>(i) / 44100.0;
+        const size_t si = i / syl;
+        const double sp = static_cast<double>(i % syl) / syl; // 0..1 within syllable
+        const int vi = static_cast<int>(si % 3);
+        const bool voiced = (si % 5) != 4; // one silent-ish "breath" syllable in five
+        // amplitude envelope of the syllable: fast attack, gentle fall
+        const double env = voiced ? std::min(1.0, sp * 14.0) * std::exp(-2.2 * sp) : 0.0;
+        // glottal-ish pulse train at 118 Hz with slight vibrato
+        const double f0 = 118.0 * (1.0 + 0.012 * std::sin(6.283185307179586 * 5.0 * t));
+        const double ph = std::fmod(t * f0, 1.0);
+        double src = (ph < 0.08 ? 1.0 : 0.0) + 0.18 * std::sin(6.283185307179586 * f0 * t);
+        // move formants toward the vowel target
+        for (int k = 0; k < 3; ++k)
+            f1[k] += (vowels[vi][k] - f1[k]) * 0.0025;
+        double y = 0;
+        for (int k = 0; k < 3; ++k)
+        {
+            const double g = 2.0 * 3.141592653589793 * f1[k] / 44100.0;
+            const double r = 0.985;
+            const double yk = (1 - r) * src + 2 * r * std::cos(g) * s1[k] - r * r * s2[k];
+            s2[k] = s1[k];
+            s1[k] = yk;
+            y += yk * (k == 0 ? 1.0 : 0.45);
+        }
+        // breathy sibilance on the unvoiced syllable
+        double sib = 0;
+        if (! voiced)
+        {
+            uint64_t x = static_cast<uint64_t>(i) * 0x9E3779B97F4A7C15ull + 77;
+            x ^= x >> 29;
+            x *= 0xBF58476D1CE4E5B9ull;
+            x ^= x >> 32;
+            const double nz = static_cast<double>(x >> 11) / 9007199254740992.0 * 2 - 1;
+            const double senv = std::sin(3.141592653589793 * sp);
+            sib = nz * senv * 0.55;
+        }
+        out[i] = static_cast<float>(0.9 * y * env + 0.35 * sib);
+    }
+    // normalise to a comfortable peak
+    double pk = 0;
+    for (float v : out)
+        pk = std::max(pk, static_cast<double>(std::fabs(v)));
+    if (pk > 0)
+        for (float& v : out)
+            v = static_cast<float>(v / pk * 0.6);
+    return out;
+}
+
+// ---- Screen test helpers --------------------------------------------------------------------------------------
+
+struct Surface
+{
+    int w, h, stride;
+    std::vector<uint32_t> px;
+    static constexpr uint32_t kCanary = 0xDEADBEEFu;
+    Surface(int width, int height) : w(width), h(height), stride(width + 20), px(static_cast<size_t>(stride) * height, kCanary) {}
+};
+
+bool screenDirtyOk(Instance& in, Surface& sf, bool full, uint32_t expectMax, uint32_t& countOut,
+                   std::vector<sixteen_screen_rect_t>& rectsOut)
+{
+    std::vector<uint32_t> before = sf.px;
+    sixteen_screen_surface_t s{sizeof s, SIXTEEN_SCREEN_VERSION, sf.px.data(), static_cast<uint16_t>(sf.w),
+                               static_cast<uint16_t>(sf.h), static_cast<uint16_t>(sf.stride), 0, 0};
+    sixteen_screen_rect_t dirty[SIXTEEN_SCREEN_MAX_DIRTY]{};
+    const uint32_t n = in.screen->render(in.p, &s, full, dirty, expectMax);
+    countOut = n;
+    rectsOut.assign(dirty, dirty + std::min<uint32_t>(n, expectMax));
+    bool ok = n <= expectMax;
+    for (uint32_t i = 0; i < std::min<uint32_t>(n, expectMax) && ok; ++i)
+        ok = dirty[i].x >= 0 && dirty[i].y >= 0 && dirty[i].x + dirty[i].width <= sf.w &&
+             dirty[i].y + dirty[i].height <= sf.h;
+    if (full)
+    {
+        ok = ok && n == 1 && dirty[0].x == 0 && dirty[0].y == 0 && dirty[0].width == sf.w && dirty[0].height == sf.h;
+        for (int y = 0; y < sf.h && ok; ++y)
+            for (int x = 0; x < sf.w && ok; ++x)
+            {
+                const uint32_t p = sf.px[static_cast<size_t>(y) * sf.stride + x];
+                ok = p != Surface::kCanary && (p >> 24) == 0xFF;
+            }
+    }
+    else
+    {
+        for (int y = 0; y < sf.h && ok; ++y)
+            for (int x = 0; x < sf.w && ok; ++x)
+            {
+                const size_t i = static_cast<size_t>(y) * sf.stride + x;
+                if (sf.px[i] == before[i])
+                    continue;
+                bool covered = false;
+                for (uint32_t k = 0; k < n && ! covered; ++k)
+                    covered = x >= dirty[k].x && y >= dirty[k].y && x < dirty[k].x + dirty[k].width &&
+                              y < dirty[k].y + dirty[k].height;
+                ok = covered;
+            }
+    }
+    // nothing written into the row padding
+    for (int y = 0; y < sf.h && ok; ++y)
+        for (int x = sf.w; x < sf.stride && ok; ++x)
+            ok = sf.px[static_cast<size_t>(y) * sf.stride + x] == Surface::kCanary;
+    return ok;
+}
+
+void writePpm(const std::string& path, const Surface& sf)
+{
+    std::FILE* f = std::fopen(path.c_str(), "wb");
+    check(f != nullptr, "write ppm");
+    std::fprintf(f, "P6\n%d %d\n255\n", sf.w, sf.h);
+    for (int y = 0; y < sf.h; ++y)
+        for (int x = 0; x < sf.w; ++x)
+        {
+            const uint32_t p = sf.px[static_cast<size_t>(y) * sf.stride + x];
+            const unsigned char rgb[3] = {static_cast<unsigned char>((p >> 16) & 0xff),
+                                          static_cast<unsigned char>((p >> 8) & 0xff),
+                                          static_cast<unsigned char>(p & 0xff)};
+            std::fwrite(rgb, 1, 3, f);
+        }
+    std::fclose(f);
+}
+
+// ---- Tests -----------------------------------------------------------------------------------------------------
+
+const char* outDir = "build";
+
+void testMeta()
+{
+    std::printf("-- metadata, parameters, state, presets\n");
+    Instance in;
+    check(in.count() == 22, "22 parameters");
+    for (uint32_t i = 0; i < in.count(); ++i)
+    {
+        clap_param_info_t info{};
+        check(in.params->get_info(in.p, i, &info), "param info");
+        check(info.id == i + 1, "parameter ids are 1..22 in order");
+        check(info.max_value > info.min_value, "ranges");
+        char text[64];
+        check(in.params->value_to_text(in.p, info.id, info.default_value, text, sizeof text), "value text");
+    }
+    clap_audio_port_info_t pi{};
+    check(in.ports->count(in.p, true) == 2 && in.ports->count(in.p, false) == 1, "2 inputs, 1 output");
+    check(in.ports->get(in.p, 0, true, &pi) && (pi.flags & CLAP_AUDIO_PORT_IS_MAIN) && pi.channel_count == 2,
+          "main input stereo");
+    check(in.ports->get(in.p, 1, true, &pi) && ! (pi.flags & CLAP_AUDIO_PORT_IS_MAIN) && pi.channel_count == 2,
+          "aux input stereo, not main");
+    check(in.ports->get(in.p, 0, false, &pi) && (pi.flags & CLAP_AUDIO_PORT_IS_MAIN) && pi.channel_count == 2,
+          "main output stereo");
+    check(in.pages->count(in.p) == 4, "four encoder pages");
+    clap_remote_controls_page_t page{};
+    check(in.pages->get(in.p, 0, &page) && page.param_ids[0] == 1 && page.param_ids[5] == 6, "Vocoder page");
+    check(in.pages->get(in.p, 3, &page) && page.param_ids[0] == 18 && page.param_ids[4] == 22, "Output page");
+
+    // Text round trips on the choice, note and time parameters.
+    struct Case
+    {
+        clap_id id;
+        double v;
+    };
+    for (const Case& c : {Case{1, 3}, Case{2, 6}, Case{9, 1}, Case{12, 2}, Case{13, 69}, Case{7, 0.7}, Case{15, 0.3}})
+    {
+        char text[64];
+        double back = -1;
+        check(in.params->value_to_text(in.p, c.id, c.v, text, sizeof text), "to text");
+        check(in.params->text_to_value(in.p, c.id, text, &back), "from text");
+        check(std::fabs(back - c.v) < 1e-3, "text round trip");
+    }
+
+    // State round trip gives the same bytes and the same sound.
+    in.set(3, 3.0);
+    in.set(4, 0.5);
+    in.set(9, 1.0);
+    auto bytes = in.saveState();
+    check(bytes.size() == 267, "state size");
+    Instance b;
+    b.loadState(bytes);
+    check(b.saveState() == bytes, "state bytes stable");
+    in.activate();
+    b.activate();
+    Spec sc;
+    sc.frames = 22050;
+    sc.sig = testSignal;
+    const Run ra = render(in, sc);
+    const Run rb = render(b, sc);
+    check(maxDiff(ra, rb) == 0.0, "state load gives the same sound");
+    in.deactivate();
+    b.deactivate();
+
+    // Presets: all seven load, an unknown key is refused.
+    for (const char* key : {"classic-16", "shortwave-77", "deep-oracle", "whisper-line", "tape-choir", "arcade-robot",
+                            "track-carrier", "send-split"})
+        check(in.preset(key), key);
+    check(! in.preset("no-such-preset"), "unknown preset refused");
+    check(in.preset("classic-16") && std::fabs(in.value(3) - 0.0) < 1e-9, "preset resets Shift");
+}
+
+void testBlocks()
+{
+    std::printf("-- block size invariance\n");
+    Spec sc;
+    sc.frames = 44100;
+    sc.sig = testSignal;
+    sc.events.push_back({10000, 3, 4.0});
+    sc.events.push_back({15000, 10, 0.7});
+    auto one_ = [&](std::vector<uint32_t> blocks) {
+        Instance in;
+        in.activate();
+        Spec s = sc;
+        s.blocks = std::move(blocks);
+        const Run r = render(in, s);
+        in.deactivate();
+        return r;
+    };
+    const Run ref = one_({});
+    check(maxDiff(ref, one_({1})) == 0.0, "1-frame blocks bit-identical");
+    check(maxDiff(ref, one_({37})) == 0.0, "37-frame blocks bit-identical");
+    check(maxDiff(ref, one_({13, 64, 7, 41, 1, 29, 64, 3})) == 0.0, "random blocks bit-identical");
+    check(maxDiff(ref, one_({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 32, 48, 63, 64})) == 0.0,
+          "cycling blocks bit-identical");
+}
+
+void testRouting()
+{
+    std::printf("-- routing\n");
+    // Main L 220, main R 330, aux L 440, aux R 550 Hz, all distinct.
+    auto sig = [](uint64_t n, int ch, int port) {
+        const double f = port == 0 ? (ch == 0 ? 220.0 : 330.0) : (ch == 0 ? 440.0 : 550.0);
+        return static_cast<float>(0.3 * std::sin(6.283185307179586 * f * static_cast<double>(n) / 44100.0));
+    };
+
+    // Modulator choices 0..5 with the built-in voice; every pair must differ.
+    std::vector<Run> modRuns;
+    for (int src = 0; src <= 5; ++src)
+    {
+        Instance in;
+        in.set(1, src);
+        in.activate();
+        Spec sc;
+        sc.frames = 26460;
+        sc.sig = sig;
+        modRuns.push_back(render(in, sc));
+        check(peakOf(modRuns.back()) > 0.005, "modulator routing produces sound");
+        in.deactivate();
+    }
+    for (size_t i = 0; i < modRuns.size(); ++i)
+        for (size_t j = i + 1; j < modRuns.size(); ++j)
+            check(maxDiff(modRuns[i], modRuns[j]) > 1e-4, "each modulator source differs");
+
+    // Carrier choices 0..6 with Mod In L+R.
+    std::vector<Run> carRuns;
+    for (int src = 0; src <= 6; ++src)
+    {
+        Instance in;
+        in.set(2, src);
+        in.activate();
+        Spec sc;
+        sc.frames = 26460;
+        sc.sig = sig;
+        carRuns.push_back(render(in, sc));
+        check(peakOf(carRuns.back()) > 0.002, "carrier routing produces sound");
+        in.deactivate();
+    }
+    for (size_t i = 0; i < carRuns.size(); ++i)
+        for (size_t j = i + 1; j < carRuns.size(); ++j)
+            check(maxDiff(carRuns[i], carRuns[j]) > 1e-4, "each carrier source differs");
+
+    // Aux input alone (main silent) works as modulator.
+    Instance in;
+    in.set(1, 3); // Aux L+R
+    in.activate();
+    Spec sc;
+    sc.frames = 26460;
+    sc.sig = [](uint64_t n, int ch, int port) {
+        if (port != 1)
+            return 0.0f;
+        return static_cast<float>(0.3 * std::sin(6.283185307179586 * (ch == 0 ? 660.0 : 880.0) * n / 44100.0));
+    };
+    const Run aux = render(in, sc);
+    check(peakOf(aux) > 0.005, "aux input alone drives the vocoder");
+    in.deactivate();
+
+    // Hosts that feed no aux port at all (one input) still render the default routing.
+    Instance one;
+    one.activate();
+    Spec sc2;
+    sc2.frames = 22050;
+    sc2.sig = sig;
+    sc2.aux = false;
+    const Run oneIn = render(one, sc2);
+    check(peakOf(oneIn) > 0.005, "renders with a single input port");
+    one.deactivate();
+}
+
+void testVoicePitch()
+{
+    std::printf("-- built-in carrier voice\n");
+    auto signal = [](uint64_t n, int, int port) {
+        if (port != 0)
+            return 0.0f;
+        uint64_t x = n * 0x9E3779B97F4A7C15ull + 99;
+        x ^= x >> 31;
+        x *= 0x94D049BB133111EBull;
+        x ^= x >> 29;
+        return static_cast<float>(0.2 * (static_cast<double>(x >> 11) / 9007199254740992.0 * 2 - 1));
+    };
+    auto lowVsHigh = [&](double note) {
+        Instance in;
+        in.set(13, note);
+        in.set(10, 0.0);  // no sibilance
+        in.set(22, 0.0);  // no tolerance scatter
+        in.set(15, 1.0);  // carrier LPF wide open (12 kHz)
+        in.set(16, 0.0);  // no resonance
+        in.activate();
+        Spec sc;
+        sc.frames = 44100;
+        sc.sig = signal;
+        const Run r = render(in, sc);
+        in.deactivate();
+        const double lo = goertzel(r.l, 11025, 22050, 130.8128);
+        const double hi = goertzel(r.l, 11025, 22050, 261.6256);
+        return std::make_pair(lo, hi);
+    };
+    const auto c3 = lowVsHigh(48);
+    const auto c4 = lowVsHigh(60);
+    std::printf("   C3: power 130.8 Hz %.4f, 261.6 Hz %.4f; C4: %.4f, %.4f\n", c3.first, c3.second, c4.first, c4.second);
+    check(c3.first > 4.0 * c3.second, "C3 carrier sounds at 130.8 Hz");
+    check(c4.second > 4.0 * c4.first, "C4 carrier sounds at 261.6 Hz");
+}
+
+void testEnvelopeAndHold()
+{
+    std::printf("-- envelopes and Hold\n");
+    auto tone = [](uint64_t n, int, int port) {
+        if (port != 0)
+            return 0.0f;
+        const double t = static_cast<double>(n) / 44100.0;
+        return static_cast<float>(0.3 * std::sin(6.283185307179586 * 440.0 * t));
+    };
+    auto attackTime = [&](double attackV) {
+        Instance in;
+        in.set(7, attackV);
+        in.activate();
+        Spec sc;
+        sc.frames = 44100;
+        sc.sig = tone;
+        sc.spans = {{4410, 35280}}; // 0.10 s .. 0.80 s
+        const Run r = render(in, sc);
+        const double mx = peakOf(r, 13000, 35000);
+        size_t first = 4410;
+        for (size_t i = 4410; i < 35000; ++i)
+            if (std::fabs(r.l[i]) > 0.5 * mx)
+            {
+                first = i;
+                break;
+            }
+        in.deactivate();
+        return static_cast<double>(first - 4410) / 44.1; // ms
+    };
+    const double fast = attackTime(0.05), slow = attackTime(1.0);
+    std::printf("   attack to half level: fast %.1f ms, slow %.1f ms\n", fast, slow);
+    check(fast < 8.0 && slow > 12.0 && slow > fast + 6.0, "Attack changes the envelope rise time");
+
+    auto tailRms = [&](double releaseV, std::vector<Event> evs) {
+        Instance in;
+        in.set(8, releaseV);
+        in.activate();
+        Spec sc;
+        sc.frames = 66150;
+        sc.sig = tone;
+        sc.spans = {{4410, 22050}}; // 0.10 .. 0.50 s
+        sc.events = std::move(evs);
+        const Run r = render(in, sc);
+        in.deactivate();
+        return rmsOf(r, 44100, 52920); // 1.00 .. 1.20 s
+    };
+    const double shortTail = tailRms(0.05, {});
+    const double longTail = tailRms(1.0, {});
+    std::printf("   tail at 1.0-1.2 s: short %.4f, long %.4f\n", shortTail, longTail);
+    check(shortTail < 1e-3 && longTail > 5 * shortTail && longTail > 1e-3, "Release changes the decay");
+
+    // Hold freezes the envelopes: after the input stops the held sound persists.
+    Instance in;
+    in.activate();
+    Spec sc;
+    sc.frames = 66150;
+    sc.sig = tone;
+    sc.spans = {{4410, 22050}}; // 0.10 .. 0.50 s
+    sc.events = {{19845, 9, 1.0}}; // Hold On at 0.45 s
+    const Run held = render(in, sc);
+    in.deactivate();
+    const double heldTail = rmsOf(held, 44100, 52920);
+    std::printf("   held tail at 1.0-1.2 s: %.4f\n", heldTail);
+    check(heldTail > 0.01, "Hold sustains the vocoder sound with no input");
+}
+
+void testSleep()
+{
+    std::printf("-- sleep and wake\n");
+    Instance in;
+    in.activate();
+    auto tone = [](uint64_t n, int, int port) {
+        if (port != 0)
+            return 0.0f;
+        return static_cast<float>(0.3 * std::sin(6.283185307179586 * 440.0 * static_cast<double>(n) / 44100.0));
+    };
+    Spec quiet;
+    quiet.frames = 8820;
+    const Run q = render(in, quiet);
+    check(q.sleeps > 0 && peakOf(q) == 0.0, "silent input at rest sleeps with zero output");
+    Spec sound;
+    sound.frames = 11025;
+    sound.sig = tone;
+    sound.spans = {{0, 8820}};
+    const Run s1 = render(in, sound);
+    check(s1.continues > 0 && peakOf(s1) > 0.005, "wakes and sounds on input");
+    Spec settle;
+    settle.frames = 88200; // 2 s of silence after the input stops
+    settle.steadyBase = 11025;
+    const Run s2 = render(in, settle);
+    check(s2.sleeps > 0 && peakOf(s2, 44100, 88200) == 0.0, "returns to sleep after release");
+    Spec wake;
+    wake.frames = 11025;
+    wake.steadyBase = 11025 + 88200;
+    wake.sig = tone;
+    const Run s3 = render(in, wake);
+    check(peakOf(s3) > 0.005, "wakes again on new input");
+    in.deactivate();
+}
+
+void testScreen()
+{
+    std::printf("-- screen\n");
+    Instance in;
+    in.activate();
+    check(in.screen && in.screenV1, "screen extensions offered");
+    uint16_t pw = 0, ph = 0;
+    check(in.screen->preferred_size(in.p, &pw, &ph) && pw == 780 && ph == 285, "preferred canvas 780x285");
+    Surface sf(780, 285);
+    in.screen->on_open(in.p, 780, 285);
+    gRedraws.store(0);
+    uint32_t n = 0;
+    std::vector<sixteen_screen_rect_t> rects;
+    check(screenDirtyOk(in, sf, true, SIXTEEN_SCREEN_MAX_DIRTY, n, rects), "first render paints everything, one full rect");
+    check(screenDirtyOk(in, sf, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects) && n == 0, "idle render changes nothing");
+    writePpm(std::string(outDir) + "/screen-idle.ppm", sf);
+
+    // Play input while the page is open: the band meters should ask for redraws and report only their rectangle.
+    Spec sc;
+    sc.frames = 17640;
+    sc.sig = testSignal;
+    sc.spans = {{0, 15435}};
+    gRedraws.store(0);
+    render(in, sc);
+    check(gRedraws.load() > 0, "audio asks for redraws while the page is open");
+    check(screenDirtyOk(in, sf, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects) && n >= 1, "band meter render reports dirty rects");
+    writePpm(std::string(outDir) + "/screen-playing.ppm", sf);
+
+    // Touch in the response pad (the point the conformance kit's screen test uses).
+    const double a0 = in.value(7), r0 = in.value(8);
+    check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, 195, 213), "touch down in the response pad is consumed");
+    check(in.screen->touch(in.p, SIXTEEN_TOUCH_MOVE, 230, 190), "touch move consumed");
+    check(in.screen->touch(in.p, SIXTEEN_TOUCH_UP, 230, 190), "touch up consumed");
+    check(in.value(7) != a0 && in.value(8) != r0, "pad drag edits Attack and Release");
+    check(! in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, 0, 0), "corner touch is not consumed");
+    check(screenDirtyOk(in, sf, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects) && n >= 1, "pad render reports dirty rects");
+    // Selector: turn shifts, push toggles Hold.
+    const double sh0 = in.value(3), h0 = in.value(9);
+    check(in.screen->selector_turn(in.p, 1) && std::fabs(in.value(3) - (sh0 + 1.0)) < 1e-9, "selector turn moves Shift");
+    check(screenDirtyOk(in, sf, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects), "selector turn repaints");
+    check(in.screen->selector_push(in.p) && std::fabs(in.value(9) - (h0 > 0.5 ? 0.0 : 1.0)) < 1e-9, "selector push toggles Hold");
+    check(screenDirtyOk(in, sf, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects), "selector push repaints");
+    writePpm(std::string(outDir) + "/screen-edited.ppm", sf);
+    in.screen->on_close(in.p);
+
+    // Version 1: a fresh forced render paints the whole 780 x 285 canvas and false means unchanged.
+    Instance v1;
+    v1.activate();
+    Surface sf1(780, 285);
+    sixteen_screen_surface_v1_t s1{sf1.px.data(), 780, 285, static_cast<uint16_t>(sf1.stride), 0};
+    v1.screenV1->on_open(v1.p);
+    check(v1.screenV1->render(v1.p, &s1, true), "v1 forced render returns true");
+    bool opaque = true;
+    for (int y = 0; y < 285 && opaque; ++y)
+        for (int x = 0; x < 780 && opaque; ++x)
+            opaque = sf1.px[static_cast<size_t>(y) * sf1.stride + x] != Surface::kCanary;
+    check(opaque, "v1 forced render paints the whole canvas");
+    check(! v1.screenV1->render(v1.p, &s1, false), "v1 idle frame returns false");
+    v1.screenV1->on_close(v1.p);
+    v1.deactivate();
+    in.deactivate();
+}
+
+void testFormants()
+{
+    std::printf("-- formant tracking and sibilance\n");
+    auto noise = [](uint64_t n, int ch) {
+        uint64_t x = n * 0x9E3779B97F4A7C15ull + static_cast<uint64_t>(ch + 3) * 0xBF58476D1CE4E5B9ull + 12345;
+        x ^= x >> 31;
+        x *= 0x94D049BB133111EBull;
+        x ^= x >> 29;
+        return static_cast<float>((static_cast<double>(x >> 11) / 9007199254740992.0) * 2 - 1);
+    };
+    // Modulator: two tones (600 and 1800 Hz). Carrier: white noise on the aux input.
+    {
+        Instance in;
+        in.set(1, 0);    // In L+R
+        in.set(2, 4);    // Carrier = Aux L+R
+        in.set(10, 0.0); // sibilance off
+        in.set(22, 0.0); // tolerance off
+        in.activate();
+        Spec sc;
+        sc.frames = 44100;
+        sc.sig = [&](uint64_t n, int ch, int port) {
+            const double t = static_cast<double>(n) / 44100.0;
+            if (port == 1)
+                return static_cast<float>(0.3 * noise(n, ch));
+            return static_cast<float>(0.25 * std::sin(6.283185307179586 * 600.0 * t) +
+                                      0.25 * std::sin(6.283185307179586 * 1800.0 * t));
+        };
+        const Run r = render(in, sc);
+        in.deactivate();
+        const double p600 = goertzel(r.l, 17640, 17640, 600.0);
+        const double p1800 = goertzel(r.l, 17640, 17640, 1800.0);
+        const double p200 = goertzel(r.l, 17640, 17640, 200.0);
+        const double p5000 = goertzel(r.l, 17640, 17640, 5000.0);
+        std::printf("   tone-follow: 600 Hz %.2e, 1800 Hz %.2e, 200 Hz %.2e, 5000 Hz %.2e\n", p600, p1800, p200, p5000);
+        check(p600 > 8.0 * p200 && p600 > 8.0 * p5000, "600 Hz modulator tone opens the 600 Hz band");
+        check(p1800 > 8.0 * p200 && p1800 > 8.0 * p5000, "1800 Hz modulator tone opens the 1800 Hz band");
+    }
+    // Sibilance: high-passed modulator noise drives noise; Sibilance 0 vs 1 at 8 kHz.
+    double sib[2] = {0, 0};
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        Instance in;
+        in.set(10, pass == 0 ? 0.0 : 1.0);
+        in.set(22, 0.0);
+        in.activate();
+        Spec sc;
+        sc.frames = 44100;
+        sc.sig = [&](uint64_t n, int ch, int port) {
+            return port == 0 ? static_cast<float>(0.25 * noise(n, ch)) : 0.0f;
+        };
+        const Run r = render(in, sc);
+        in.deactivate();
+        sib[pass] = goertzel(r.l, 17640, 17640, 8000.0) + goertzel(r.l, 17640, 17640, 9500.0);
+    }
+    std::printf("   sibilance at 8-9.5 kHz: off %.2e, full %.2e\n", sib[0], sib[1]);
+    check(sib[1] > 4.0 * sib[0], "Sibilance opens the high noise path");
+
+    // Band balance with the synthetic talk modulator and the default voice carrier, and white-noise balance.
+    {
+        auto noise = [](uint64_t n, int ch) {
+            uint64_t x = n * 0x9E3779B97F4A7C15ull + static_cast<uint64_t>(ch + 9) * 0xBF58476D1CE4E5B9ull + 777;
+            x ^= x >> 31;
+            x *= 0x94D049BB133111EBull;
+            x ^= x >> 29;
+            return static_cast<float>((static_cast<double>(x >> 11) / 9007199254740992.0) * 2 - 1);
+        };
+        Instance own;
+        own.set(2, 4); // Carrier = Aux L+R (white noise)
+        own.set(10, 0.0);
+        own.set(22, 0.0);
+        own.activate();
+        Spec ownSc;
+        ownSc.frames = 44100 * 2;
+        ownSc.sig = [&](uint64_t n, int ch, int port) { return static_cast<float>(0.25 * noise(n, ch + port * 2)); };
+        const Run ownRun = render(own, ownSc);
+        own.deactivate();
+        double pw[16], mean = 0;
+        for (int i = 0; i < 16; ++i)
+        {
+            const double f = 140.0 * std::pow(2.0, i * (3.0 + 3.5 * 0.71) / 15.0);
+            pw[i] = goertzel(ownRun.l, 22050, 44100, f);
+            mean += pw[i];
+        }
+        mean /= 16;
+        std::printf("   band balance (noise carrier) dB:");
+        for (int i = 0; i < 16; ++i)
+            std::printf(" %+.1f", 10.0 * std::log10(std::max(1e-12, pw[i] / mean)));
+        std::printf("\n");
+
+        // talk through the default patch
+        const std::vector<float> talk = makeTalk(44100 * 2);
+        {
+            double bp[16], bm = 0;
+            for (int i = 0; i < 16; ++i)
+            {
+                const double f = 140.0 * std::pow(2.0, i * (3.0 + 3.5 * 0.71) / 15.0);
+                bp[i] = goertzel(talk, 22050, 44100, f);
+                bm += bp[i];
+            }
+            bm /= 16;
+            std::printf("   band balance (talk signal) dB:");
+            for (int i = 0; i < 16; ++i)
+                std::printf(" %+.1f", 10.0 * std::log10(std::max(1e-12, bp[i] / bm)));
+            std::printf("\n");
+        }
+        {
+            // talk + white-noise carrier on the aux input
+            Instance n;
+            n.set(2, 4); // Carrier = Aux L+R
+            n.set(10, 0.0);
+            n.set(22, 0.0);
+            n.activate();
+            Spec nsc;
+            nsc.frames = 44100 * 2;
+            nsc.sig = [&](uint64_t k, int ch, int port) {
+                if (port == 1)
+                    return static_cast<float>(0.25 * noise(k, ch + 4));
+                return talk[static_cast<size_t>(k) % talk.size()];
+            };
+            const Run nr = render(n, nsc);
+            n.deactivate();
+            double np[16], nm = 0;
+            for (int i = 0; i < 16; ++i)
+            {
+                const double f = 140.0 * std::pow(2.0, i * (3.0 + 3.5 * 0.71) / 15.0);
+                np[i] = goertzel(nr.l, 22050, 44100, f);
+                nm += np[i];
+            }
+            nm /= 16;
+            std::printf("   band balance (talk + noise carrier) dB:");
+            for (int i = 0; i < 16; ++i)
+                std::printf(" %+.1f", 10.0 * std::log10(std::max(1e-12, np[i] / nm)));
+            std::printf("\n");
+        }
+        Instance in;
+        in.activate();
+        Spec sc;
+        sc.frames = 44100 * 2;
+        sc.sig = [&](uint64_t n, int, int port) {
+            return port == 0 ? talk[static_cast<size_t>(n) % talk.size()] : 0.0f;
+        };
+        const Run r = render(in, sc);
+        in.deactivate();
+        double tp[16], tm = 0;
+        for (int i = 0; i < 16; ++i)
+        {
+            const double f = 140.0 * std::pow(2.0, i * (3.0 + 3.5 * 0.71) / 15.0);
+            tp[i] = goertzel(r.l, 22050, 44100, f);
+            tm += tp[i];
+        }
+        tm /= 16;
+        std::printf("   band balance (talk + voice) dB:");
+        for (int i = 0; i < 16; ++i)
+            std::printf(" %+.1f", 10.0 * std::log10(std::max(1e-12, tp[i] / tm)));
+        std::printf("   rms %.3f peak %.3f\n", rmsOf(r, 0, r.l.size()), peakOf(r));
+        // The output's envelope should follow the modulator's (50 ms RMS windows).
+        {
+            const size_t win = 2205, nwin = 88200 / win;
+            double ax[64], ay[64], mx = 0, my = 0;
+            for (size_t w = 0; w < nwin && w < 64; ++w)
+            {
+                double x = 0, y = 0;
+                for (size_t k = 0; k < win; ++k)
+                {
+                    const double a = talk[w * win + k], b = r.l[w * win + k];
+                    x += a * a;
+                    y += b * b;
+                }
+                ax[w] = std::sqrt(x / win);
+                ay[w] = std::sqrt(y / win);
+                mx += ax[w];
+                my += ay[w];
+            }
+            mx /= nwin;
+            my /= nwin;
+            double num = 0, dx = 0, dy = 0;
+            for (size_t w = 0; w < nwin; ++w)
+            {
+                num += (ax[w] - mx) * (ay[w] - my);
+                dx += (ax[w] - mx) * (ax[w] - mx);
+                dy += (ay[w] - my) * (ay[w] - my);
+            }
+            const double corr = num / std::sqrt(std::max(1e-12, dx * dy));
+            std::printf("   envelope tracking correlation %.2f\n", corr);
+            check(corr > 0.7, "output envelope follows the modulator envelope");
+        }
+
+        for (double cut : {0.7, 0.85, 1.0})
+        {
+            Instance c;
+            c.set(15, cut);
+            c.set(22, 0.0);
+            c.activate();
+            const Run cr = render(c, sc);
+            c.deactivate();
+            double cp[16], cm = 0;
+            for (int i = 0; i < 16; ++i)
+            {
+                const double f = 140.0 * std::pow(2.0, i * (3.0 + 3.5 * 0.71) / 15.0);
+                cp[i] = goertzel(cr.l, 22050, 44100, f);
+                cm += cp[i];
+            }
+            cm /= 16;
+            std::printf("   talk + voice cutoff %.2f dB:", cut);
+            for (int i = 8; i < 16; ++i)
+                std::printf(" %+.1f", 10.0 * std::log10(std::max(1e-12, cp[i] / cm)));
+            std::printf("   rms %.3f\n", rmsOf(cr, 0, cr.l.size()));
+        }
+    }
+}
+
+void testLevels()
+{
+    std::printf("-- levels and demo renders\n");
+    // Level with the kit's test signal and default parameters.
+    {
+        Instance in;
+        in.activate();
+        Spec sc;
+        sc.frames = 44100;
+        sc.sig = testSignal;
+        const Run r = render(in, sc);
+        std::printf("   test signal, defaults: rms %.3f, peak %.3f\n", rmsOf(r, 0, r.l.size()), peakOf(r));
+        in.deactivate();
+    }
+
+    const size_t frames = 44100 * 4;
+    const std::vector<float> talk = makeTalk(frames + 44100);
+
+    // Demo 1: default Classic 16, external input as modulator, built-in voice as carrier.
+    {
+        Instance in;
+        in.preset("classic-16");
+        in.activate();
+        Spec sc;
+        sc.frames = frames;
+        sc.sig = [&](uint64_t n, int, int port) {
+            return port == 0 ? talk[static_cast<size_t>(n) % talk.size()] : 0.0f;
+        };
+        const Run r = render(in, sc);
+        std::printf("   demo voice: rms %.3f, peak %.3f\n", rmsOf(r, 0, r.l.size()), peakOf(r));
+        check(wav::write(std::string(outDir) + "/demo-1-voice-carrier.wav", r.l, r.r), "demo 1 wav");
+        in.deactivate();
+    }
+    // Demo 2: modulator from the main input's left channel, carrier from its right (another track / dual-mono).
+    {
+        Instance in;
+        in.preset("classic-16");
+        in.set(1, 1); // Mod src = In L
+        in.set(2, 3); // Carrier = In R
+        in.activate();
+        Spec sc;
+        sc.frames = frames;
+        sc.sig = [&](uint64_t n, int ch, int port) {
+            if (port != 0)
+                return 0.0f;
+            if (ch == 0)
+                return talk[static_cast<size_t>(n) % talk.size()];
+            // a simple saw-ish melody on the carrier channel
+            const double t = static_cast<double>(n) / 44100.0;
+            const int step = static_cast<int>(t / 0.5) % 5;
+            const double notes[5] = {130.81, 164.81, 196.0, 220.0, 164.81};
+            const double f = notes[step];
+            const double ph = std::fmod(t * f, 1.0);
+            return static_cast<float>(0.35 * (2.0 * ph - 1.0) * (0.75 + 0.25 * std::sin(6.283185307179586 * 0.25 * t)));
+        };
+        const Run r = render(in, sc);
+        std::printf("   demo track carrier: rms %.3f, peak %.3f\n", rmsOf(r, 0, r.l.size()), peakOf(r));
+        check(wav::write(std::string(outDir) + "/demo-2-track-carrier.wav", r.l, r.r), "demo 2 wav");
+        in.deactivate();
+    }
+    // Demo 3: every bundled preset, 1.6 s each.
+    {
+        const char* keys[] = {"classic-16", "shortwave-77", "deep-oracle", "whisper-line",
+                              "tape-choir", "arcade-robot", "track-carrier", "send-split"};
+        std::vector<float> ml, mr;
+        for (const char* key : keys)
+        {
+            Instance in;
+            in.preset(key);
+            const bool auxCarrier = std::strcmp(key, "track-carrier") == 0;
+            const bool split = std::strcmp(key, "send-split") == 0;
+            if (auxCarrier || split)
+            {
+                in.set(1, 1);                    // Mod src = In L
+                in.set(2, auxCarrier ? 4 : 3);   // Carrier = Aux L+R or In R
+            }
+            in.activate();
+            const size_t n = 44100 * 16 / 10;
+            Spec sc;
+            sc.frames = n;
+            sc.sig = [&](uint64_t i, int ch, int port) {
+                const double t = static_cast<double>(i) / 44100.0;
+                const auto melody = [&]() {
+                    const double ph = std::fmod(t * 146.83, 1.0);
+                    return static_cast<float>(0.35 * (2.0 * ph - 1.0));
+                };
+                if (auxCarrier)
+                    return port == 1 ? melody() : talk[static_cast<size_t>(i) % talk.size()];
+                if (port != 0)
+                    return 0.0f;
+                if (split && ch == 1)
+                    return melody();
+                return talk[static_cast<size_t>(i) % talk.size()];
+            };
+            const Run r = render(in, sc);
+            std::printf("   preset %-12s rms %.3f, peak %.3f\n", key, rmsOf(r, 0, r.l.size()), peakOf(r));
+            ml.insert(ml.end(), r.l.begin(), r.l.end());
+            mr.insert(mr.end(), r.r.begin(), r.r.end());
+            in.deactivate();
+        }
+        check(wav::write(std::string(outDir) + "/demo-3-presets.wav", ml, mr), "demo 3 wav");
+    }
+}
+} // namespace
+
+int main(int argc, char** argv)
+{
+    const char* path = argc > 1 ? argv[1] : nullptr;
+    if (! path)
+    {
+        std::fprintf(stderr, "usage: %s <Syllable.clap> [output-dir]\n", argv[0]);
+        return 2;
+    }
+    if (argc > 2)
+        outDir = argv[2];
+    void* lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (! lib)
+    {
+        std::fprintf(stderr, "dlopen %s: %s\n", path, dlerror());
+        return 1;
+    }
+    gEntry = static_cast<const clap_plugin_entry_t*>(dlsym(lib, "clap_entry"));
+    check(gEntry != nullptr, "clap_entry");
+    check(gEntry->init(path), "entry init");
+    gFactory = static_cast<const clap_plugin_factory_t*>(gEntry->get_factory(CLAP_PLUGIN_FACTORY_ID));
+    check(gFactory != nullptr, "plugin factory");
+    check(gFactory->get_plugin_count(gFactory) == 1, "one plug-in");
+    const clap_plugin_descriptor_t* d = gFactory->get_plugin_descriptor(gFactory, 0);
+    std::printf("plug-in: %s (%s) %s\n", d->name, d->id, d->version);
+
+    testMeta();
+    testBlocks();
+    testRouting();
+    testVoicePitch();
+    testEnvelopeAndHold();
+    testSleep();
+    testScreen();
+    testFormants();
+    testLevels();
+
+    gEntry->deinit();
+    dlclose(lib);
+    std::printf("ALL OK\n");
+    return 0;
+}
