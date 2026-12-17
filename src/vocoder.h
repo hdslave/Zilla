@@ -44,9 +44,10 @@ enum VocoderParam : clap_id
     kTone,
     kGain,
     kTolerance,
-    kHissMode
+    kHissMode,
+    kBalance
 };
-constexpr uint32_t kParamCount = 23;
+constexpr uint32_t kParamCount = 24;
 inline uint32_t paramIndex(VocoderParam id)
 {
     return id - 1;
@@ -147,12 +148,15 @@ class Vocoder final : public PluginBase
         int prev = 0;
         Ramp fade;
     };
-    struct Bands // coefficients and state of the two 16-band filter banks
+    struct Bands // coefficients and state of the two 16-band, 4-pole filter banks
     {
         alignas(16) float anA1[kBands] {}, anA2[kBands] {}, anA3[kBands] {};
         alignas(16) float syA1[kBands] {}, syA2[kBands] {}, syA3[kBands] {};
-        alignas(16) float anS1[kBands] {}, anS2[kBands] {};
-        alignas(16) float syS1[kBands] {}, syS2[kBands] {};
+        alignas(16) float qInv[kBands] {}; // 1/Q of the stages: the band-pass outputs are scaled by it (unit peak gain)
+        alignas(16) float an1S1[kBands] {}, an1S2[kBands] {}; // analyzer, first 2-pole band-pass
+        alignas(16) float anS1[kBands] {}, anS2[kBands] {};   // analyzer, second 2-pole band-pass (the band output)
+        alignas(16) float sy1S1[kBands] {}, sy1S2[kBands] {}; // synthesizer, first 2-pole band-pass
+        alignas(16) float syS1[kBands] {}, syS2[kBands] {};   // synthesizer, second 2-pole band-pass (the band output)
         alignas(16) float env[kBands] {};
         alignas(16) float sm[kBands] {}; // the followers' output after one more short smoothing pole (ripple trim)
         alignas(16) float gain[kBands] {};
@@ -178,7 +182,7 @@ class Vocoder final : public PluginBase
     int wave_ = 0;
 
     // Per-sample parameter ramps (output stage) and per-control-tick ramps (bank and voice tuning).
-    Ramp mixS_, driveS_, sibS_, gainS_, vlevelS_;
+    Ramp mixS_, driveS_, sibS_, gainS_, vlevelS_, balS_;
     Ramp shiftT_, spreadT_, sharpT_, tolT_, attackT_, releaseT_, sibHzT_, cutoffT_, resoT_, toneT_, pitchT_;
     float lastShift_ = 1e9f, lastSpread_ = 1e9f, lastSharp_ = 1e9f, lastTol_ = 1e9f;
     float lastAttack_ = 1e9f, lastRelease_ = 1e9f, lastSibHz_ = 1e9f, lastCut_ = 1e9f, lastRes_ = 1e9f, lastTone_ = 1e9f;
@@ -190,20 +194,36 @@ class Vocoder final : public PluginBase
     int hissMode_ = 1;          // 0 Buzz, 1 Hiss+Buzz, 2 Hiss (the Moog front-panel HISS/BUZZ mode)
     float sibHpA1_ = 0, sibHpA2_ = 0, sibHpA3_ = 0, sibHpK_ = 1.41421356f;
     float sib1S1_ = 0, sib1S2_ = 0, sib2S1_ = 0, sib2S2_ = 0;
-    float sibLpCoef_ = 0.2f, sibLpT_ = 0; // 10 kHz one-pole low-pass: rolls the direct highs off like a 1979 channel
+    float sibLpCoef_ = 0.2f, sibLpT_ = 0; // 15 kHz one-pole low-pass: the Moog DIRECT channel spans 5080..15000 Hz
     float toneLp_ = 0, toneFcCoef_ = 0.1f, toneLowGain_ = 1, toneHighGain_ = 1;
 
-    // Built-in carrier voice: one oscillator through a four-pole Moog-style ladder low-pass.
+    // Built-in carrier voice: one oscillator through a four-pole Moog-style ladder low-pass, with a little
+    // always-on saturation at the ladder input (the differential pair) and a touch of analog pitch drift.
     float phase_ = 0, voiceInc_ = 0;
     float voiceG_ = 0.1f, voiceK_ = 0.0f, voiceA4_ = 0.0f, voiceDenom_ = 1.0f, voiceInGain_ = 1.0f;
     float voiceS_[4] = {0, 0, 0, 0};
+    float drift1C_ = 1.0f, drift1S_ = 0.0f, drift1DC_ = 1.0f, drift1DS_ = 0.0f;
+    float drift2C_ = 1.0f, drift2S_ = 0.0f, drift2DC_ = 1.0f, drift2DS_ = 0.0f;
+    // The built-in carrier voice's own spectral voicing: two first-order shelves that tilt it up by about
+    // (f / 159 Hz)^0.55 (about +6.6 dB of power per octave above 159 Hz, within +-1 dB to 4.5 kHz), so a low saw
+    // note lands in the 16 bands with the same warm, even balance as a flat (noise) carrier would.
+    float sh1B0_ = 1.0f, sh1B1_ = 0.0f, sh1A1_ = 0.0f, sh1X1_ = 0.0f, sh1Y1_ = 0.0f;
+    float sh2B0_ = 1.0f, sh2B1_ = 0.0f, sh2A1_ = 0.0f, sh2X1_ = 0.0f, sh2Y1_ = 0.0f;
 
     inline float voiceLadder(float x)
     {
         const float a = voiceG_, b = 1.0f - a;
         const float s1 = voiceS_[0], s2 = voiceS_[1], s3 = voiceS_[2], s4 = voiceS_[3];
         const float free4 = b * (s4 + a * (s3 + a * (s2 + a * s1)));
-        const float x1 = (x * voiceInGain_ - voiceK_ * free4) * voiceDenom_;
+        float x1 = (x * voiceInGain_ - voiceK_ * free4) * voiceDenom_;
+        // Soft saturation (rational tanh) at the ladder input, unity small-signal gain. It rounds the saw's wrap
+        // and limits the resonant peak as an analog ladder's input pair does.
+        {
+            const float z = x1 * 0.8f;
+            const float z2 = z * z;
+            const float sat = z >= 3.0f ? 1.0f : z <= -3.0f ? -1.0f : z * (27.0f + z2) / (27.0f + 9.0f * z2);
+            x1 = sat * 1.25f;
+        }
         const float y1 = a * x1 + b * s1;
         const float y2 = a * y1 + b * s2;
         const float y3 = a * y2 + b * s3;

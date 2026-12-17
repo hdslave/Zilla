@@ -461,17 +461,16 @@ void bandBalance(const std::vector<float>& x, size_t from, size_t len, double* d
         for (size_t k = 0; k <= N / 2; ++k)
             psd[k] += std::norm(buf[k]);
     }
-    const double ratio = std::pow(2.0, (3.8 + 3.3 * 0.87) / 15.0);
+    // The Moog channeliser edges at Spread 50 %: 50..159 Hz, then fifteen four-semitone bands to 5080 Hz.
+    const double edges[17] = {50, 159, 200, 252, 317, 400, 504, 635, 800, 1008, 1270, 1600, 2016, 2540, 3200, 4032, 5080};
     double pw[16], tot = 0;
     for (int b = 0; b < 16; ++b)
     {
-        const double fc = 50.0 * std::pow(ratio, b);
-        const double lo = fc / std::sqrt(ratio), hi = fc * std::sqrt(ratio);
         double v = 0;
         for (size_t k = 0; k <= N / 2; ++k)
         {
             const double f = static_cast<double>(k) * 44100.0 / static_cast<double>(N);
-            if (f >= lo && f < hi)
+            if (f >= edges[b] && f < edges[b + 1])
                 v += psd[k];
         }
         pw[b] = v;
@@ -504,8 +503,8 @@ std::vector<float> makeTalk(size_t frames)
         const int vi = static_cast<int>(si % 3);
         const bool voiced = (si % 5) != 4; // every fifth syllable is unvoiced
         const double env = voiced ? std::min(1.0, sp * 16.0) * std::exp(-2.0 * sp) : 0.0;
-        // sawtooth at 118 Hz with slight vibrato, PolyBLEP at the wrap
-        const double f0 = 118.0 * (1.0 + 0.012 * std::sin(2.0 * pi * 5.0 * t));
+        // sawtooth around 118 Hz with a speaking pitch contour and vibrato, so the harmonics sweep across the bands
+        const double f0 = 118.0 * (1.0 + 0.09 * std::sin(2.0 * pi * 0.83 * t) + 0.03 * std::sin(2.0 * pi * 4.7 * t));
         const double dt = f0 / 44100.0;
         phase += dt;
         if (phase >= 1.0)
@@ -534,20 +533,16 @@ std::vector<float> makeTalk(size_t frames)
             st1[k] = yk;
             y += yk * gains[k];
         }
-        // breath noise on the unvoiced syllable
-        double sib = 0.0;
-        if (! voiced)
-        {
-            uint64_t x = static_cast<uint64_t>(i) * 0x9E3779B97F4A7C15ull + 77;
-            x ^= x >> 29;
-            x *= 0xBF58476D1CE4E5B9ull;
-            x ^= x >> 32;
-            const double nz = static_cast<double>(x >> 11) / 9007199254740992.0 * 2.0 - 1.0;
-            const double senv = std::sin(pi * sp);
-            sib = nz * senv * 0.45;
-        }
-        // formant mix with a little direct glottal buzz (0.12) and the breath noise
-        out[i] = static_cast<float>(1.1 * y * env + 0.05 * src * env + 0.3 * sib);
+        // Noise: a breathy burst on the unvoiced syllable, plus a little aspiration under the voiced ones
+        uint64_t x = static_cast<uint64_t>(i) * 0x9E3779B97F4A7C15ull + 77;
+        x ^= x >> 29;
+        x *= 0xBF58476D1CE4E5B9ull;
+        x ^= x >> 32;
+        const double nz = static_cast<double>(x >> 11) / 9007199254740992.0 * 2.0 - 1.0;
+        const double sib = voiced ? 0.0 : nz * std::sin(pi * sp) * 0.45;
+        const double asp = nz * env * 0.06;
+        // formant mix with a little direct glottal buzz, aspiration and the breath noise
+        out[i] = static_cast<float>(1.1 * y * env + 0.05 * src * env + 0.3 * sib + asp);
     }
     double pk = 0;
     for (float v : out)
@@ -639,12 +634,12 @@ void testMeta()
 {
     std::printf("-- metadata, parameters, state, presets\n");
     Instance in;
-    check(in.count() == 23, "23 parameters");
+    check(in.count() == 24, "24 parameters");
     for (uint32_t i = 0; i < in.count(); ++i)
     {
         clap_param_info_t info{};
         check(in.params->get_info(in.p, i, &info), "param info");
-        check(info.id == i + 1, "parameter ids are 1..23 in order");
+        check(info.id == i + 1, "parameter ids are 1..24 in order");
         check(info.max_value > info.min_value, "ranges");
         char text[64];
         check(in.params->value_to_text(in.p, info.id, info.default_value, text, sizeof text), "value text");
@@ -661,7 +656,7 @@ void testMeta()
     clap_remote_controls_page_t page{};
     check(in.pages->get(in.p, 0, &page) && page.param_ids[0] == 1 && page.param_ids[5] == 6, "Vocoder page");
     check(in.pages->get(in.p, 1, &page) && page.param_ids[0] == 7 && page.param_ids[5] == 23, "Response page");
-    check(in.pages->get(in.p, 3, &page) && page.param_ids[0] == 18 && page.param_ids[4] == 22, "Output page");
+    check(in.pages->get(in.p, 3, &page) && page.param_ids[0] == 18 && page.param_ids[4] == 22 && page.param_ids[5] == 24, "Output page");
 
     // Text round trips on the choice, note and time parameters.
     struct Case
@@ -669,7 +664,7 @@ void testMeta()
         clap_id id;
         double v;
     };
-    for (const Case& c : {Case{1, 3}, Case{2, 6}, Case{9, 1}, Case{12, 2}, Case{13, 69}, Case{7, 0.7}, Case{15, 0.3}, Case{23, 2}})
+    for (const Case& c : {Case{1, 3}, Case{2, 6}, Case{9, 1}, Case{12, 2}, Case{13, 69}, Case{7, 0.7}, Case{15, 0.3}, Case{23, 2}, Case{24, -0.6}, Case{24, 0.6}})
     {
         char text[64];
         double back = -1;
@@ -683,7 +678,7 @@ void testMeta()
     in.set(4, 0.5);
     in.set(9, 1.0);
     auto bytes = in.saveState();
-    check(bytes.size() == 279, "state size");
+    check(bytes.size() == 291, "state size");
     Instance b;
     b.loadState(bytes);
     check(b.saveState() == bytes, "state bytes stable");
@@ -1035,32 +1030,32 @@ void testFormants()
         x ^= x >> 29;
         return static_cast<float>((static_cast<double>(x >> 11) / 9007199254740992.0) * 2 - 1);
     };
-    // Modulator: two tones (600 and 1800 Hz). Carrier: white noise on the aux input.
+    // Modulator tones at 600 Hz and 1800 Hz (separate runs, carrier = white noise on the aux input).
     {
-        Instance in;
-        in.set(1, 0);    // In L+R
-        in.set(2, 4);    // Carrier = Aux L+R
-        in.set(10, 0.0); // sibilance off
-        in.set(22, 0.0); // tolerance off
-        in.activate();
-        Spec sc;
-        sc.frames = 44100;
-        sc.sig = [&](uint64_t n, int ch, int port) {
-            const double t = static_cast<double>(n) / 44100.0;
-            if (port == 1)
-                return static_cast<float>(0.3 * noise(n, ch));
-            return static_cast<float>(0.25 * std::sin(6.283185307179586 * 600.0 * t) +
-                                      0.25 * std::sin(6.283185307179586 * 1800.0 * t));
+        auto runTone = [&](double f) {
+            Instance in;
+            in.set(1, 0);    // In L+R
+            in.set(2, 4);    // Carrier = Aux L+R
+            in.set(10, 0.0); // sibilance off
+            in.set(22, 0.0); // tolerance off
+            in.activate();
+            Spec sc;
+            sc.frames = 44100;
+            sc.sig = [&](uint64_t n, int ch, int port) {
+                const double t = static_cast<double>(n) / 44100.0;
+                if (port == 1)
+                    return static_cast<float>(0.3 * noise(n, ch));
+                return static_cast<float>(0.25 * std::sin(6.283185307179586 * f * t));
+            };
+            const Run r = render(in, sc);
+            in.deactivate();
+            return std::make_pair(goertzel(r.l, 17640, 17640, 600.0), goertzel(r.l, 17640, 17640, 1800.0));
         };
-        const Run r = render(in, sc);
-        in.deactivate();
-        const double p600 = goertzel(r.l, 17640, 17640, 600.0);
-        const double p1800 = goertzel(r.l, 17640, 17640, 1800.0);
-        const double p200 = goertzel(r.l, 17640, 17640, 200.0);
-        const double p5000 = goertzel(r.l, 17640, 17640, 5000.0);
-        std::printf("   tone-follow: 600 Hz %.2e, 1800 Hz %.2e, 200 Hz %.2e, 5000 Hz %.2e\n", p600, p1800, p200, p5000);
-        check(p600 > 4.0 * p200 && p600 > 4.0 * p5000, "600 Hz modulator tone opens the 600 Hz band");
-        check(p1800 > 2.0 * p200 && p1800 > 4.0 * p5000, "1800 Hz modulator tone opens the 1800 Hz band");
+        const auto a = runTone(600.0), b = runTone(1800.0);
+        std::printf("   tone-follow: 600 Hz mod -> 600 Hz %.2e, 1800 Hz %.2e; 1800 Hz mod -> 600 Hz %.2e, 1800 Hz %.2e\n",
+                    a.first, a.second, b.first, b.second);
+        check(a.first > 4.0 * b.first, "600 Hz modulator tone opens the 600 Hz band, not 1800 Hz");
+        check(b.second > 4.0 * a.second, "1800 Hz modulator tone opens the 1800 Hz band, not 600 Hz");
     }
     // The DIRECT high channel (the Moog vocoder's above-5080 Hz path): white-noise modulator, Sibilance 0 vs 1.
     double sib[2] = {0, 0};
@@ -1081,6 +1076,29 @@ void testFormants()
     }
     std::printf("   sibilance at 8-9.5 kHz: off %.2e, full %.2e\n", sib[0], sib[1]);
     check(sib[1] > 4.0 * sib[0], "Sibilance adds the direct high channel");
+
+    // Balance: -1 = Buzz (lows), +1 = Hiss (highs). White-noise modulator, Sibilance 1, default voice carrier.
+    double balRatio[2] = {0, 0};
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        Instance in;
+        in.set(24, pass == 0 ? -1.0 : 1.0);
+        in.set(10, 1.0);
+        in.set(22, 0.0);
+        in.activate();
+        Spec sc;
+        sc.frames = 44100;
+        sc.sig = [&](uint64_t n, int ch, int port) {
+            return port == 0 ? static_cast<float>(0.25 * noise(n, ch)) : 0.0f;
+        };
+        const Run r = render(in, sc);
+        in.deactivate();
+        const double low = goertzel(r.l, 17640, 17640, 224.0) + goertzel(r.l, 17640, 17640, 283.0);
+        const double high = goertzel(r.l, 17640, 17640, 8000.0) + goertzel(r.l, 17640, 17640, 9500.0);
+        balRatio[pass] = high / std::max(1e-30, low);
+    }
+    std::printf("   Balance: high/low power at Buzz %.2e, at Hiss %.2e\n", balRatio[0], balRatio[1]);
+    check(balRatio[1] > 4.0 * balRatio[0], "Balance tilts the output from Buzz towards Hiss");
 
     // Hiss/Buzz mode (the Moog front-panel switch): a 200 Hz modulator is Buzz only, an 8 kHz modulator is Hiss only.
     double modeLow[3] = {0, 0, 0}, modeHigh[3] = {0, 0, 0};
@@ -1220,7 +1238,8 @@ void testFormants()
         }
 
         // tonal balance experiments: (Sharp, Cutoff, Resonance, Tone, Note)
-        const double cfg[][5] = {{0.45, 0.86, 0.18, 0.50, 48}, {0.45, 1.0, 0.18, 0.62, 38}};
+        const double cfg[][5] = {{0.5, 0.86, 0.18, 0.50, 33}, {0.5, 0.86, 0.18, 0.50, 35},
+                                 {0.7, 0.86, 0.18, 0.50, 33}};
         for (const auto& c5 : cfg)
         {
             Instance c;
@@ -1260,6 +1279,20 @@ void testLevels()
 
     const size_t frames = 44100 * 4;
     const std::vector<float> talk = makeTalk(frames + 44100);
+    // The demo WAVs are peak-normalised to 0.85 so every take is easy to audition on the Mac.
+    auto writeNorm = [&](const char* name, const std::vector<float>& L, const std::vector<float>& R) {
+        float pk = 0.0f;
+        for (size_t i = 0; i < L.size(); ++i)
+            pk = std::max(pk, std::max(std::fabs(L[i]), std::fabs(R[i])));
+        const float g = pk > 0.0f ? 0.85f / pk : 1.0f;
+        std::vector<float> ln(L.size()), rn(R.size());
+        for (size_t i = 0; i < L.size(); ++i)
+        {
+            ln[i] = L[i] * g;
+            rn[i] = R[i] * g;
+        }
+        check(wav::write(std::string(outDir) + "/" + name + ".wav", ln, rn), "demo wav");
+    };
 
     // Demo 1: default Classic 16, external input as modulator, built-in voice as carrier.
     {
@@ -1272,10 +1305,10 @@ void testLevels()
             return port == 0 ? talk[static_cast<size_t>(n) % talk.size()] : 0.0f;
         };
         // The voice's Note walks a little melody (D2 A2 F2 C3 A2 D2) to show the ladder voice and its glide.
-        sc.events = {{29400, 13, 45}, {58800, 13, 41}, {88200, 13, 48}, {117600, 13, 45}, {147000, 13, 38}};
+        sc.events = {{29400, 13, 31}, {58800, 13, 35}, {88200, 13, 30}, {117600, 13, 31}, {147000, 13, 33}};
         const Run r = render(in, sc);
         std::printf("   demo voice: rms %.3f, peak %.3f\n", rmsOf(r, 0, r.l.size()), peakOf(r));
-        check(wav::write(std::string(outDir) + "/demo-1-voice-carrier.wav", r.l, r.r), "demo 1 wav");
+        writeNorm("demo-1-voice-carrier", r.l, r.r);
         in.deactivate();
     }
     // Demo 2: modulator from the main input's left channel, carrier from its right (another track / dual-mono).
@@ -1302,7 +1335,7 @@ void testLevels()
         };
         const Run r = render(in, sc);
         std::printf("   demo track carrier: rms %.3f, peak %.3f\n", rmsOf(r, 0, r.l.size()), peakOf(r));
-        check(wav::write(std::string(outDir) + "/demo-2-track-carrier.wav", r.l, r.r), "demo 2 wav");
+        writeNorm("demo-2-track-carrier", r.l, r.r);
         in.deactivate();
     }
     // Demo 3: every bundled preset, 1.6 s each.
@@ -1345,7 +1378,7 @@ void testLevels()
             mr.insert(mr.end(), r.r.begin(), r.r.end());
             in.deactivate();
         }
-        check(wav::write(std::string(outDir) + "/demo-3-presets.wav", ml, mr), "demo 3 wav");
+        writeNorm("demo-3-presets", ml, mr);
     }
 }
 } // namespace

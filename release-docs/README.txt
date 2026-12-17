@@ -1,14 +1,17 @@
 hdslave Syllable 0.1.0
 ======================
 
-A vintage-style 16-band vocoder effect for the SP-16 (CLAP id com.hdslave.syllable),
-voiced after the 1979 Moog 16-channel vocoder: sixteen bands from 50 Hz to 5080 Hz,
-smooth envelope followers with a fast attack and a long singing release, a DIRECT
-high channel above the bands (Sibilance), and Hiss/Buzz mode.
+A vintage-style 16-channel vocoder effect for the SP-16 (CLAP id com.hdslave.syllable),
+built around the channel layout of the 1979 Moog 16-channel vocoder (Model 327A / MBVO):
+a wide 50..159 Hz low band, then fifteen four-semitone (major-third) bands from 159 Hz to
+5080 Hz, each split by a 4-pole (two cascaded 2-pole) band-pass filter; a DIRECT high
+channel above 5080 Hz (Sibilance, 5080..15000 Hz); the Hiss / Buzz selector and Balance;
+smooth envelope followers with a fast attack and a long singing release; analog tolerance.
 
   A modulator and a carrier, each routable. The modulator opens sixteen bands and
   the carrier is filtered into the same bands and shaped by them. A built-in
-  monophonic carrier voice (one oscillator into a four-pole ladder low-pass filter)
+  monophonic carrier voice (one oscillator into a four-pole ladder low-pass filter, with
+  a little input-stage saturation, analog pitch drift and its own brightness shelves)
   can supply the carrier when no other source is wired up.
 
 ROUTING
@@ -33,7 +36,7 @@ ROUTING
 THE PAGE
 
   FORMANT pad: drag left-right for Shift (-12..+12 semitones, moves the synthesis
-  bands against the analysis bands), bottom-top for Sharp (band Q).
+  bands against the analysis bands), bottom-top for Sharp (channel selectivity).
 
   RESPONSE pad: drag left-right for Attack (1..50 ms), bottom-top for Release
   (5 ms..1 s).
@@ -48,18 +51,22 @@ ENCODERS (four pages of six)
   Vocoder   Mod src, Carrier, Shift, Spread, Sharp, Mix
   Response  Attack, Release, Hold, Sibilance, Sib freq, Hiss/Buzz
   Voice     Wave, Note, Fine, Cutoff, Resonance, Glide
-  Output    Level, Drive, Tone, Gain, Tolerance, -
+  Output    Level, Drive, Tone, Gain, Tolerance, Balance
 
-  Spread sets the bank span: 3.8..7.1 octaves above 50 Hz (87% = 50..5080 Hz).
-  Sharp sets band Q: 1.6..8.2 (45% = Q 3.2, broad overlapping bands). Sibilance is
-  the level of the DIRECT high channel (the modulator above Sib freq, 2..12 kHz,
-  default 5.08 kHz, rolled off at 10 kHz). Hiss/Buzz picks what reaches the
-  output: Buzz (16 vocoded bands only), Hiss+Buzz (both, default), Hiss (the
-  direct highs only). Tone is a 700 Hz tilt of +-6 dB. Tolerance adds fixed
-  per-band analog-style pitch and level scatter. Drive is soft saturation with
-  unity small-signal gain (off by default). The built-in voice is a saw, square
-  or triangle through a 4-pole ladder low-pass (default note D2, cutoff 5.95 kHz,
-  18% resonance, 25 ms glide, -9 dB level).
+  Spread stretches the Moog spacing about 159 Hz (x0.8..x1.2): 50% (default) is the
+  exact Moog layout (50..159 Hz low band, 159..5080 Hz in fifteen four-semitone
+  bands); 0% ends near 2.5 kHz, 100% near 10 kHz. Sharp scales every band's Q by
+  x0.5..x2 about the Moog widths (50% = 1/3-octave bands, stage Q 2.78; the low
+  band Q 0.53). Sibilance is the level of the DIRECT high channel (the modulator
+  above Sib freq, 2..12 kHz, default 5.08 kHz, 15 kHz roof). Hiss/Buzz picks what
+  reaches the output: Buzz (16 vocoded bands only), Hiss+Buzz (both, default),
+  Hiss (direct highs only); Balance (-100% Buzz .. 0 Balanced .. +100% Hiss) tilts
+  between the bands and the direct highs in Hiss+Buzz mode. Tone is a 700 Hz tilt
+  of +-6 dB. Tolerance adds fixed per-band analog-style pitch and level scatter.
+  Drive is soft saturation with unity small-signal gain (off by default). The
+  built-in voice is a saw, square or triangle through a 4-pole ladder low-pass
+  (default note A1, 55 Hz, whose harmonics fill all sixteen channels; cutoff
+  5.95 kHz, 18% resonance, 25 ms glide, -9 dB level).
 
 PRESETS
 
@@ -78,7 +85,7 @@ STATUS
   1 skipped: the notes group, which does not apply to an effect) and --unit on
   the ARM build under qemu-arm (34 passed, 0 failed, 0 warnings, 1 skipped). Not
   yet run on a physical SP-16 or in DriftOS, and not yet listened to by ear. The
-  instruction count is an emulated Cortex-A9 figure (34,221 average per 64-frame
-  callback).
+  instruction count is an emulated Cortex-A9 figure (47,291.5 average, 47,302 max
+  per 64-frame callback).
 
 MIT licence; notices in LICENSES.txt.
