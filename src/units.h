@@ -31,17 +31,18 @@ inline double hzToValue(double f)
     return std::log(c / 80.0) / std::log(150.0);
 }
 
-// Envelope follower attack: 0..1 -> 0.5 ms .. 30 ms.
+// Envelope follower attack: 0..1 -> 1 ms .. 50 ms (the Moog 16-channel vocoder's analyzer response is a few ms;
+// 6 ms is the default).
 inline double attackSeconds(double v)
 {
-    return 0.0005 * std::pow(60.0, v);
+    return 0.001 * std::pow(50.0, v);
 }
-// Envelope follower release: 0..1 -> 5 ms .. 400 ms.
+// Envelope follower release: 0..1 -> 5 ms .. 1 s; the default is 180 ms, the long, singing Moog decay.
 inline double releaseSeconds(double v)
 {
-    return 0.005 * std::pow(80.0, v);
+    return 0.005 * std::pow(200.0, v);
 }
-// Sibilance high-pass: 0..1 -> 2 kHz .. 12 kHz.
+// Sibilance (DIRECT high channel) corner: 0..1 -> 2 kHz .. 12 kHz; 5.08 kHz is the Moog channel's split.
 inline double sibilanceHz(double v)
 {
     return 2000.0 * std::pow(6.0, v);
@@ -65,16 +66,12 @@ inline void hzText(double v, char* out, uint32_t size)
 
 inline void attackText(double v, char* out, uint32_t size)
 {
-    const double ms = attackSeconds(v) * 1000;
-    if (ms < 10)
-        std::snprintf(out, size, "%.1f ms", ms);
-    else
-        std::snprintf(out, size, "%.0f ms", ms);
+    std::snprintf(out, size, "%.1f ms", attackSeconds(v) * 1000);
 }
 inline void releaseText(double v, char* out, uint32_t size)
 {
     const double ms = releaseSeconds(v) * 1000;
-    if (ms < 100)
+    if (ms < 1000)
         std::snprintf(out, size, "%.0f ms", ms);
     else
         std::snprintf(out, size, "%.2f s", ms / 1000);

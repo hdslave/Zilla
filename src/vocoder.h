@@ -43,9 +43,10 @@ enum VocoderParam : clap_id
     kDrive,
     kTone,
     kGain,
-    kTolerance
+    kTolerance,
+    kHissMode
 };
-constexpr uint32_t kParamCount = 22;
+constexpr uint32_t kParamCount = 23;
 inline uint32_t paramIndex(VocoderParam id)
 {
     return id - 1;
@@ -153,6 +154,7 @@ class Vocoder final : public PluginBase
         alignas(16) float anS1[kBands] {}, anS2[kBands] {};
         alignas(16) float syS1[kBands] {}, syS2[kBands] {};
         alignas(16) float env[kBands] {};
+        alignas(16) float sm[kBands] {}; // the followers' output after one more short smoothing pole (ripple trim)
         alignas(16) float gain[kBands] {};
         float envMax = 0;
     };
@@ -167,7 +169,7 @@ class Vocoder final : public PluginBase
                     const float* auxR, float* outL, float* outR);
     void processSegment(const float* mod, const float* carrier, float* wet, uint32_t n);
     void publishLevels();
-    bool quietEnough() const { return bands_.envMax < 1e-5f && sibEnv_ < 1e-5f; }
+    bool quietEnough() const { return bands_.envMax < 1e-5f; }
     float valueOf(VocoderParam id) const { return static_cast<float>(value(paramIndex(id))); }
 
     Bands bands_;
@@ -182,18 +184,36 @@ class Vocoder final : public PluginBase
     float lastAttack_ = 1e9f, lastRelease_ = 1e9f, lastSibHz_ = 1e9f, lastCut_ = 1e9f, lastRes_ = 1e9f, lastTone_ = 1e9f;
     float lastPitch_ = 1e9f;
 
-    // Envelope followers, sibilance and tone.
+    // Envelope followers, sibilance (the DIRECT high channel) and tone.
     float attCoef_ = 0.1f, relCoef_ = 0.001f;
-    float sibAttCoef_ = 0.01f, sibRelCoef_ = 0.001f;
-    float sibA1_ = 0, sibA2_ = 0, sibA3_ = 0, sibK_ = 1.41421356f;
-    float sibModS1_ = 0, sibModS2_ = 0, sibNoiseS1_ = 0, sibNoiseS2_ = 0, sibEnv_ = 0;
-    uint32_t rng_ = 0x1234567u;
+    float smCoef_ = 0.01f;      // the post-follower smoothing pole (fixed 2 ms)
+    int hissMode_ = 1;          // 0 Buzz, 1 Hiss+Buzz, 2 Hiss (the Moog front-panel HISS/BUZZ mode)
+    float sibHpA1_ = 0, sibHpA2_ = 0, sibHpA3_ = 0, sibHpK_ = 1.41421356f;
+    float sib1S1_ = 0, sib1S2_ = 0, sib2S1_ = 0, sib2S2_ = 0;
+    float sibLpCoef_ = 0.2f, sibLpT_ = 0; // 10 kHz one-pole low-pass: rolls the direct highs off like a 1979 channel
     float toneLp_ = 0, toneFcCoef_ = 0.1f, toneLowGain_ = 1, toneHighGain_ = 1;
 
-    // Built-in carrier voice: one oscillator through a resonant low-pass (in the spirit of Kerf).
+    // Built-in carrier voice: one oscillator through a four-pole Moog-style ladder low-pass.
     float phase_ = 0, voiceInc_ = 0;
-    SvfTuning voiceTune_;
-    SvfState voiceFilter_;
+    float voiceG_ = 0.1f, voiceK_ = 0.0f, voiceA4_ = 0.0f, voiceDenom_ = 1.0f, voiceInGain_ = 1.0f;
+    float voiceS_[4] = {0, 0, 0, 0};
+
+    inline float voiceLadder(float x)
+    {
+        const float a = voiceG_, b = 1.0f - a;
+        const float s1 = voiceS_[0], s2 = voiceS_[1], s3 = voiceS_[2], s4 = voiceS_[3];
+        const float free4 = b * (s4 + a * (s3 + a * (s2 + a * s1)));
+        const float x1 = (x * voiceInGain_ - voiceK_ * free4) * voiceDenom_;
+        const float y1 = a * x1 + b * s1;
+        const float y2 = a * y1 + b * s2;
+        const float y3 = a * y2 + b * s3;
+        const float y4 = a * y3 + b * s4;
+        voiceS_[0] = 2.0f * y1 - s1;
+        voiceS_[1] = 2.0f * y2 - s2;
+        voiceS_[2] = 2.0f * y3 - s3;
+        voiceS_[3] = 2.0f * y4 - s4;
+        return y4;
+    }
 
     // Segment scratch (a control segment is at most 16 frames).
     static constexpr uint32_t kSeg = 16;

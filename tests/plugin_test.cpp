@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <complex>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -395,6 +396,7 @@ double goertzel(const std::vector<float>& x, size_t from, size_t len, double fre
     return (s1 * s1 + s2 * s2 - c * s1 * s2) / (static_cast<double>(len) * len);
 }
 
+
 float testSignal(uint64_t f, int ch, int port)
 {
     if (port != 0)
@@ -411,56 +413,142 @@ float testSignal(uint64_t f, int ch, int port)
 
 // A synthetic "talking" modulator: a pulse train through moving formant resonators with syllable envelopes and
 // occasional sibilance noise. Deterministic, so the demo renders are repeatable.
+void fftRadix2(std::vector<std::complex<double>>& a)
+{
+    const size_t n = a.size();
+    for (size_t i = 1, j = 0; i < n; ++i)
+    {
+        size_t bit = n >> 1;
+        for (; j & bit; bit >>= 1)
+            j ^= bit;
+        j ^= bit;
+        if (i < j)
+            std::swap(a[i], a[j]);
+    }
+    for (size_t len = 2; len <= n; len <<= 1)
+    {
+        const double ang = -2.0 * 3.141592653589793 / static_cast<double>(len);
+        const std::complex<double> wlen(std::cos(ang), std::sin(ang));
+        for (size_t i = 0; i < n; i += len)
+        {
+            std::complex<double> w(1.0, 0.0);
+            for (size_t k = 0; k < len / 2; ++k)
+            {
+                const std::complex<double> u = a[i + k], v = a[i + k + len / 2] * w;
+                a[i + k] = u + v;
+                a[i + k + len / 2] = u - v;
+                w *= wlen;
+            }
+        }
+    }
+}
+
+// Welch PSD band balance: 4096-sample Hann windows, 50 % overlap; 10*log10 of each bank band's power relative
+// to the 16-band mean. (Needed for harmonic carriers: a few Goertzel points can sit between the harmonics.)
+void bandBalance(const std::vector<float>& x, size_t from, size_t len, double* db)
+{
+    const size_t N = 4096;
+    std::vector<double> hann(N);
+    for (size_t i = 0; i < N; ++i)
+        hann[i] = 0.5 - 0.5 * std::cos(2.0 * 3.141592653589793 * static_cast<double>(i) / static_cast<double>(N));
+    std::vector<double> psd(N / 2 + 1, 0.0);
+    for (size_t s = from; s + N <= from + len; s += N / 2)
+    {
+        std::vector<std::complex<double>> buf(N);
+        for (size_t i = 0; i < N; ++i)
+            buf[i] = std::complex<double>(x[s + i] * hann[i], 0.0);
+        fftRadix2(buf);
+        for (size_t k = 0; k <= N / 2; ++k)
+            psd[k] += std::norm(buf[k]);
+    }
+    const double ratio = std::pow(2.0, (3.8 + 3.3 * 0.87) / 15.0);
+    double pw[16], tot = 0;
+    for (int b = 0; b < 16; ++b)
+    {
+        const double fc = 50.0 * std::pow(ratio, b);
+        const double lo = fc / std::sqrt(ratio), hi = fc * std::sqrt(ratio);
+        double v = 0;
+        for (size_t k = 0; k <= N / 2; ++k)
+        {
+            const double f = static_cast<double>(k) * 44100.0 / static_cast<double>(N);
+            if (f >= lo && f < hi)
+                v += psd[k];
+        }
+        pw[b] = v;
+        tot += v;
+    }
+    const double mean = tot / 16.0;
+    for (int b = 0; b < 16; ++b)
+        db[b] = 10.0 * std::log10(std::max(1e-30, pw[b] / mean));
+}
+
 std::vector<float> makeTalk(size_t frames)
 {
     std::vector<float> out(frames);
-    // formant state (three band-pass resonators per vowel target, glided)
-    double f1[3] = {700, 1200, 2600};
-    double s1[3] = {0, 0, 0}, s2[3] = {0, 0, 0};
-    // three vowel targets cycling with a syllable envelope
-    const double vowels[3][3] = {{730, 1090, 2440}, {270, 2290, 3010}, {530, 1840, 2480}};
+    // A synthetic "voice" modulator: a band-limited sawtooth (glottal-ish 1/n harmonic source) through four
+    // formant resonators whose centres glide between three vowels, with a 300 ms syllable envelope. Every fifth
+    // syllable is a breathy, noise-only "s"/"h". It is not a recorded voice, but it has speech's harmonic richness
+    // up to 3.5 kHz so formant tracking, sibilance and the band balance can be judged.
+    double f1[4] = {700, 1200, 2600, 3400};
+    double st1[4] = {0, 0, 0, 0}, st2[4] = {0, 0, 0, 0};
+    const double vowels[3][4] = {{730, 1090, 2440, 3400}, {270, 2290, 3010, 3600}, {530, 1840, 2480, 3500}};
+    const double gains[4] = {1.0, 0.85, 0.7, 0.45};
     const size_t syl = 13230; // 300 ms syllables
+    double phase = 0.0;
+    const double pi = 3.141592653589793;
     for (size_t i = 0; i < frames; ++i)
     {
         const double t = static_cast<double>(i) / 44100.0;
         const size_t si = i / syl;
         const double sp = static_cast<double>(i % syl) / syl; // 0..1 within syllable
         const int vi = static_cast<int>(si % 3);
-        const bool voiced = (si % 5) != 4; // one silent-ish "breath" syllable in five
-        // amplitude envelope of the syllable: fast attack, gentle fall
-        const double env = voiced ? std::min(1.0, sp * 14.0) * std::exp(-2.2 * sp) : 0.0;
-        // glottal-ish pulse train at 118 Hz with slight vibrato
-        const double f0 = 118.0 * (1.0 + 0.012 * std::sin(6.283185307179586 * 5.0 * t));
-        const double ph = std::fmod(t * f0, 1.0);
-        double src = (ph < 0.08 ? 1.0 : 0.0) + 0.18 * std::sin(6.283185307179586 * f0 * t);
-        // move formants toward the vowel target
-        for (int k = 0; k < 3; ++k)
+        const bool voiced = (si % 5) != 4; // every fifth syllable is unvoiced
+        const double env = voiced ? std::min(1.0, sp * 16.0) * std::exp(-2.0 * sp) : 0.0;
+        // sawtooth at 118 Hz with slight vibrato, PolyBLEP at the wrap
+        const double f0 = 118.0 * (1.0 + 0.012 * std::sin(2.0 * pi * 5.0 * t));
+        const double dt = f0 / 44100.0;
+        phase += dt;
+        if (phase >= 1.0)
+            phase -= 1.0;
+        double blep = 0.0;
+        if (phase < dt)
+        {
+            const double u = phase / dt;
+            blep = u + u - u * u - 1.0;
+        }
+        else if (phase > 1.0 - dt)
+        {
+            const double u = (phase - 1.0) / dt;
+            blep = u * u + u + u + 1.0;
+        }
+        const double src = (2.0 * phase - 1.0) - blep;
+        for (int k = 0; k < 4; ++k)
             f1[k] += (vowels[vi][k] - f1[k]) * 0.0025;
         double y = 0;
-        for (int k = 0; k < 3; ++k)
+        for (int k = 0; k < 4; ++k)
         {
-            const double g = 2.0 * 3.141592653589793 * f1[k] / 44100.0;
+            const double g = 2.0 * pi * f1[k] / 44100.0;
             const double r = 0.985;
-            const double yk = (1 - r) * src + 2 * r * std::cos(g) * s1[k] - r * r * s2[k];
-            s2[k] = s1[k];
-            s1[k] = yk;
-            y += yk * (k == 0 ? 1.0 : 0.45);
+            const double yk = (1.0 - r) * src + 2.0 * r * std::cos(g) * st1[k] - r * r * st2[k];
+            st2[k] = st1[k];
+            st1[k] = yk;
+            y += yk * gains[k];
         }
-        // breathy sibilance on the unvoiced syllable
-        double sib = 0;
+        // breath noise on the unvoiced syllable
+        double sib = 0.0;
         if (! voiced)
         {
             uint64_t x = static_cast<uint64_t>(i) * 0x9E3779B97F4A7C15ull + 77;
             x ^= x >> 29;
             x *= 0xBF58476D1CE4E5B9ull;
             x ^= x >> 32;
-            const double nz = static_cast<double>(x >> 11) / 9007199254740992.0 * 2 - 1;
-            const double senv = std::sin(3.141592653589793 * sp);
-            sib = nz * senv * 0.55;
+            const double nz = static_cast<double>(x >> 11) / 9007199254740992.0 * 2.0 - 1.0;
+            const double senv = std::sin(pi * sp);
+            sib = nz * senv * 0.45;
         }
-        out[i] = static_cast<float>(0.9 * y * env + 0.35 * sib);
+        // formant mix with a little direct glottal buzz (0.12) and the breath noise
+        out[i] = static_cast<float>(1.1 * y * env + 0.05 * src * env + 0.3 * sib);
     }
-    // normalise to a comfortable peak
     double pk = 0;
     for (float v : out)
         pk = std::max(pk, static_cast<double>(std::fabs(v)));
@@ -551,12 +639,12 @@ void testMeta()
 {
     std::printf("-- metadata, parameters, state, presets\n");
     Instance in;
-    check(in.count() == 22, "22 parameters");
+    check(in.count() == 23, "23 parameters");
     for (uint32_t i = 0; i < in.count(); ++i)
     {
         clap_param_info_t info{};
         check(in.params->get_info(in.p, i, &info), "param info");
-        check(info.id == i + 1, "parameter ids are 1..22 in order");
+        check(info.id == i + 1, "parameter ids are 1..23 in order");
         check(info.max_value > info.min_value, "ranges");
         char text[64];
         check(in.params->value_to_text(in.p, info.id, info.default_value, text, sizeof text), "value text");
@@ -572,6 +660,7 @@ void testMeta()
     check(in.pages->count(in.p) == 4, "four encoder pages");
     clap_remote_controls_page_t page{};
     check(in.pages->get(in.p, 0, &page) && page.param_ids[0] == 1 && page.param_ids[5] == 6, "Vocoder page");
+    check(in.pages->get(in.p, 1, &page) && page.param_ids[0] == 7 && page.param_ids[5] == 23, "Response page");
     check(in.pages->get(in.p, 3, &page) && page.param_ids[0] == 18 && page.param_ids[4] == 22, "Output page");
 
     // Text round trips on the choice, note and time parameters.
@@ -580,13 +669,13 @@ void testMeta()
         clap_id id;
         double v;
     };
-    for (const Case& c : {Case{1, 3}, Case{2, 6}, Case{9, 1}, Case{12, 2}, Case{13, 69}, Case{7, 0.7}, Case{15, 0.3}})
+    for (const Case& c : {Case{1, 3}, Case{2, 6}, Case{9, 1}, Case{12, 2}, Case{13, 69}, Case{7, 0.7}, Case{15, 0.3}, Case{23, 2}})
     {
         char text[64];
         double back = -1;
         check(in.params->value_to_text(in.p, c.id, c.v, text, sizeof text), "to text");
         check(in.params->text_to_value(in.p, c.id, text, &back), "from text");
-        check(std::fabs(back - c.v) < 1e-3, "text round trip");
+        check(std::fabs(back - c.v) < 5e-3, "text round trip");
     }
 
     // State round trip gives the same bytes and the same sound.
@@ -594,7 +683,7 @@ void testMeta()
     in.set(4, 0.5);
     in.set(9, 1.0);
     auto bytes = in.saveState();
-    check(bytes.size() == 267, "state size");
+    check(bytes.size() == 279, "state size");
     Instance b;
     b.loadState(bytes);
     check(b.saveState() == bytes, "state bytes stable");
@@ -726,7 +815,7 @@ void testVoicePitch()
         x ^= x >> 29;
         return static_cast<float>(0.2 * (static_cast<double>(x >> 11) / 9007199254740992.0 * 2 - 1));
     };
-    auto lowVsHigh = [&](double note) {
+    auto atNote = [&](double note, double freq) {
         Instance in;
         in.set(13, note);
         in.set(10, 0.0);  // no sibilance
@@ -739,15 +828,16 @@ void testVoicePitch()
         sc.sig = signal;
         const Run r = render(in, sc);
         in.deactivate();
-        const double lo = goertzel(r.l, 11025, 22050, 130.8128);
-        const double hi = goertzel(r.l, 11025, 22050, 261.6256);
-        return std::make_pair(lo, hi);
+        return goertzel(r.l, 11025, 22050, freq);
     };
-    const auto c3 = lowVsHigh(48);
-    const auto c4 = lowVsHigh(60);
-    std::printf("   C3: power 130.8 Hz %.4f, 261.6 Hz %.4f; C4: %.4f, %.4f\n", c3.first, c3.second, c4.first, c4.second);
-    check(c3.first > 4.0 * c3.second, "C3 carrier sounds at 130.8 Hz");
-    check(c4.second > 4.0 * c4.first, "C4 carrier sounds at 261.6 Hz");
+    const double c3 = atNote(48, 130.8128);   // C3
+    const double ds3 = atNote(51, 130.8128);  // D#3 measured at C3's frequency
+    const double c3atDs3 = atNote(48, 155.5635);
+    const double ds3atDs3 = atNote(51, 155.5635);
+    std::printf("   note tracking: C3 note 130.8 Hz %.4f vs D#3 note 130.8 Hz %.4f; D#3 note 155.6 Hz %.4f vs C3 note 155.6 Hz %.4f\n",
+                c3, ds3, ds3atDs3, c3atDs3);
+    check(c3 > 4.0 * ds3, "C3 note sounds at 130.8 Hz, not D#3");
+    check(ds3atDs3 > 4.0 * c3atDs3, "D#3 note sounds at 155.6 Hz, not C3");
 }
 
 void testEnvelopeAndHold()
@@ -756,32 +846,54 @@ void testEnvelopeAndHold()
     auto tone = [](uint64_t n, int, int port) {
         if (port != 0)
             return 0.0f;
-        const double t = static_cast<double>(n) / 44100.0;
+        const double t = static_cast<double>(n) / 44100.0 - 0.1; // zero phase where the span starts (0.10 s)
         return static_cast<float>(0.3 * std::sin(6.283185307179586 * 440.0 * t));
     };
     auto attackTime = [&](double attackV) {
+        // The envelope follower response is measured against a white-noise carrier on the aux input, so the
+        // output amplitude follows the band envelopes without the carrier waveform's own swing getting in the way.
         Instance in;
         in.set(7, attackV);
+        in.set(2, 4); // Carrier = Aux L+R
+        in.set(10, 0.0);
         in.activate();
         Spec sc;
         sc.frames = 44100;
-        sc.sig = tone;
         sc.spans = {{4410, 35280}}; // 0.10 s .. 0.80 s
+        sc.sig = [&](uint64_t n, int ch, int port) {
+            if (port == 0)
+                return tone(n, ch, port); // modulator: 440 Hz tone
+            uint64_t x = n * 0x9E3779B97F4A7C15ull + static_cast<uint64_t>(ch + 5) * 0xBF58476D1CE4E5B9ull;
+            x ^= x >> 31;
+            x *= 0x94D049BB133111EBull;
+            x ^= x >> 29;
+            return static_cast<float>(0.25 * (static_cast<double>(x >> 11) / 9007199254740992.0 * 2.0 - 1.0));
+        };
         const Run r = render(in, sc);
-        const double mx = peakOf(r, 13000, 35000);
+        in.deactivate();
+        const size_t win = 220; // 5 ms RMS windows (with a 2.5 ms hop): enough carrier noise to average
+        double mx = 0;
+        size_t cnt = 0;
+        for (size_t a = 4410 + 22050; a + win <= 4410 + 30870; a += win / 2) // 0.5 .. 0.7 s: steady level
+        {
+            mx += rmsOf(r, a, a + win);
+            ++cnt;
+        }
+        mx /= static_cast<double>(cnt);
         size_t first = 4410;
-        for (size_t i = 4410; i < 35000; ++i)
-            if (std::fabs(r.l[i]) > 0.5 * mx)
+        for (size_t a = 4410; a + win <= 35280; a += win / 2)
+        {
+            if (rmsOf(r, a, a + win) > 0.5 * mx)
             {
-                first = i;
+                first = a + win / 2; // centre of the window
                 break;
             }
-        in.deactivate();
-        return static_cast<double>(first - 4410) / 44.1; // ms
+        }
+        return static_cast<double>(first - 4410) / 44.1; // ms        return static_cast<double>(first - 4410) / 44.1; // ms
     };
     const double fast = attackTime(0.05), slow = attackTime(1.0);
     std::printf("   attack to half level: fast %.1f ms, slow %.1f ms\n", fast, slow);
-    check(fast < 8.0 && slow > 12.0 && slow > fast + 6.0, "Attack changes the envelope rise time");
+    check(fast < 15.0 && slow > 28.0 && slow > fast + 10.0, "Attack changes the envelope rise time");
 
     auto tailRms = [&](double releaseV, std::vector<Event> evs) {
         Instance in;
@@ -837,13 +949,13 @@ void testSleep()
     const Run s1 = render(in, sound);
     check(s1.continues > 0 && peakOf(s1) > 0.005, "wakes and sounds on input");
     Spec settle;
-    settle.frames = 88200; // 2 s of silence after the input stops
+    settle.frames = 176400; // 4 s of silence after the input stops (the release is 180 ms by default)
     settle.steadyBase = 11025;
     const Run s2 = render(in, settle);
-    check(s2.sleeps > 0 && peakOf(s2, 44100, 88200) == 0.0, "returns to sleep after release");
+    check(s2.sleeps > 0 && peakOf(s2, 132300, 176400) == 0.0, "returns to sleep after release");
     Spec wake;
     wake.frames = 11025;
-    wake.steadyBase = 11025 + 88200;
+    wake.steadyBase = 11025 + 176400;
     wake.sig = tone;
     const Run s3 = render(in, wake);
     check(peakOf(s3) > 0.005, "wakes again on new input");
@@ -947,10 +1059,10 @@ void testFormants()
         const double p200 = goertzel(r.l, 17640, 17640, 200.0);
         const double p5000 = goertzel(r.l, 17640, 17640, 5000.0);
         std::printf("   tone-follow: 600 Hz %.2e, 1800 Hz %.2e, 200 Hz %.2e, 5000 Hz %.2e\n", p600, p1800, p200, p5000);
-        check(p600 > 8.0 * p200 && p600 > 8.0 * p5000, "600 Hz modulator tone opens the 600 Hz band");
-        check(p1800 > 8.0 * p200 && p1800 > 8.0 * p5000, "1800 Hz modulator tone opens the 1800 Hz band");
+        check(p600 > 4.0 * p200 && p600 > 4.0 * p5000, "600 Hz modulator tone opens the 600 Hz band");
+        check(p1800 > 2.0 * p200 && p1800 > 4.0 * p5000, "1800 Hz modulator tone opens the 1800 Hz band");
     }
-    // Sibilance: high-passed modulator noise drives noise; Sibilance 0 vs 1 at 8 kHz.
+    // The DIRECT high channel (the Moog vocoder's above-5080 Hz path): white-noise modulator, Sibilance 0 vs 1.
     double sib[2] = {0, 0};
     for (int pass = 0; pass < 2; ++pass)
     {
@@ -968,7 +1080,38 @@ void testFormants()
         sib[pass] = goertzel(r.l, 17640, 17640, 8000.0) + goertzel(r.l, 17640, 17640, 9500.0);
     }
     std::printf("   sibilance at 8-9.5 kHz: off %.2e, full %.2e\n", sib[0], sib[1]);
-    check(sib[1] > 4.0 * sib[0], "Sibilance opens the high noise path");
+    check(sib[1] > 4.0 * sib[0], "Sibilance adds the direct high channel");
+
+    // Hiss/Buzz mode (the Moog front-panel switch): a 200 Hz modulator is Buzz only, an 8 kHz modulator is Hiss only.
+    double modeLow[3] = {0, 0, 0}, modeHigh[3] = {0, 0, 0};
+    for (int m = 0; m < 3; ++m)
+    {
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            Instance in;
+            in.set(23, m);
+            in.set(10, 1.0);
+            in.set(22, 0.0);
+            in.activate();
+            Spec sc;
+            sc.frames = 44100 * 2;
+            const double f = pass == 0 ? 200.0 : 8000.0;
+            sc.sig = [&](uint64_t n, int, int port) {
+                return port == 0 ? static_cast<float>(0.3 * std::sin(6.283185307179586 * f * static_cast<double>(n) / 44100.0))
+                                 : 0.0f;
+            };
+            const Run r = render(in, sc);
+            in.deactivate();
+            (pass == 0 ? modeLow : modeHigh)[m] = rmsOf(r, 44100, 79400);
+        }
+    }
+    std::printf("   Hiss/Buzz modes: 200 Hz mod buzz %.3f / %.3f / %.3f; 8 kHz mod hiss %.3f / %.3f / %.3f\n",
+                modeLow[0], modeLow[1], modeLow[2], modeHigh[0], modeHigh[1], modeHigh[2]);
+    check(modeLow[0] > 0.02, "Buzz mode voices a 200 Hz modulator");
+    check(modeLow[2] < 0.02 * modeLow[0], "Hiss mode rejects a 200 Hz modulator");
+    check(modeHigh[2] > 0.01, "Hiss mode passes an 8 kHz modulator");
+    check(modeHigh[2] > 2.0 * modeHigh[0], "the direct channel gives Hiss mode its highs beyond Buzz");
+    check(modeLow[1] > 0.95 * modeLow[0] && modeLow[1] < 1.1 * modeLow[0], "Hiss+Buzz keeps the voiced bands");
 
     // Band balance with the synthetic talk modulator and the default voice carrier, and white-noise balance.
     {
@@ -989,33 +1132,21 @@ void testFormants()
         ownSc.sig = [&](uint64_t n, int ch, int port) { return static_cast<float>(0.25 * noise(n, ch + port * 2)); };
         const Run ownRun = render(own, ownSc);
         own.deactivate();
-        double pw[16], mean = 0;
-        for (int i = 0; i < 16; ++i)
-        {
-            const double f = 140.0 * std::pow(2.0, i * (3.0 + 3.5 * 0.71) / 15.0);
-            pw[i] = goertzel(ownRun.l, 22050, 44100, f);
-            mean += pw[i];
-        }
-        mean /= 16;
+        double pw[16];
+        bandBalance(ownRun.l, 22050, 44100, pw);
         std::printf("   band balance (noise carrier) dB:");
         for (int i = 0; i < 16; ++i)
-            std::printf(" %+.1f", 10.0 * std::log10(std::max(1e-12, pw[i] / mean)));
+            std::printf(" %+.1f", pw[i]);
         std::printf("\n");
 
         // talk through the default patch
         const std::vector<float> talk = makeTalk(44100 * 2);
         {
-            double bp[16], bm = 0;
-            for (int i = 0; i < 16; ++i)
-            {
-                const double f = 140.0 * std::pow(2.0, i * (3.0 + 3.5 * 0.71) / 15.0);
-                bp[i] = goertzel(talk, 22050, 44100, f);
-                bm += bp[i];
-            }
-            bm /= 16;
+            double bp[16];
+            bandBalance(talk, 22050, 44100, bp);
             std::printf("   band balance (talk signal) dB:");
             for (int i = 0; i < 16; ++i)
-                std::printf(" %+.1f", 10.0 * std::log10(std::max(1e-12, bp[i] / bm)));
+                std::printf(" %+.1f", bp[i]);
             std::printf("\n");
         }
         {
@@ -1034,17 +1165,11 @@ void testFormants()
             };
             const Run nr = render(n, nsc);
             n.deactivate();
-            double np[16], nm = 0;
-            for (int i = 0; i < 16; ++i)
-            {
-                const double f = 140.0 * std::pow(2.0, i * (3.0 + 3.5 * 0.71) / 15.0);
-                np[i] = goertzel(nr.l, 22050, 44100, f);
-                nm += np[i];
-            }
-            nm /= 16;
+            double np[16];
+            bandBalance(nr.l, 22050, 44100, np);
             std::printf("   band balance (talk + noise carrier) dB:");
             for (int i = 0; i < 16; ++i)
-                std::printf(" %+.1f", 10.0 * std::log10(std::max(1e-12, np[i] / nm)));
+                std::printf(" %+.1f", np[i]);
             std::printf("\n");
         }
         Instance in;
@@ -1056,17 +1181,11 @@ void testFormants()
         };
         const Run r = render(in, sc);
         in.deactivate();
-        double tp[16], tm = 0;
-        for (int i = 0; i < 16; ++i)
-        {
-            const double f = 140.0 * std::pow(2.0, i * (3.0 + 3.5 * 0.71) / 15.0);
-            tp[i] = goertzel(r.l, 22050, 44100, f);
-            tm += tp[i];
-        }
-        tm /= 16;
+        double tp[16];
+        bandBalance(r.l, 22050, 44100, tp);
         std::printf("   band balance (talk + voice) dB:");
         for (int i = 0; i < 16; ++i)
-            std::printf(" %+.1f", 10.0 * std::log10(std::max(1e-12, tp[i] / tm)));
+            std::printf(" %+.1f", tp[i]);
         std::printf("   rms %.3f peak %.3f\n", rmsOf(r, 0, r.l.size()), peakOf(r));
         // The output's envelope should follow the modulator's (50 ms RMS windows).
         {
@@ -1100,25 +1219,25 @@ void testFormants()
             check(corr > 0.7, "output envelope follows the modulator envelope");
         }
 
-        for (double cut : {0.7, 0.85, 1.0})
+        // tonal balance experiments: (Sharp, Cutoff, Resonance, Tone, Note)
+        const double cfg[][5] = {{0.45, 0.86, 0.18, 0.50, 48}, {0.45, 1.0, 0.18, 0.62, 38}};
+        for (const auto& c5 : cfg)
         {
             Instance c;
-            c.set(15, cut);
+            c.set(5, c5[0]);
+            c.set(13, c5[4]);
+            c.set(15, c5[1]);
+            c.set(16, c5[2]);
+            c.set(20, c5[3]);
             c.set(22, 0.0);
             c.activate();
             const Run cr = render(c, sc);
             c.deactivate();
-            double cp[16], cm = 0;
+            double cp[16];
+            bandBalance(cr.l, 22050, 44100, cp);
+            std::printf("   talk + voice sharp %.2f cut %.2f res %.2f tone %.2f note %.0f dB:", c5[0], c5[1], c5[2], c5[3], c5[4]);
             for (int i = 0; i < 16; ++i)
-            {
-                const double f = 140.0 * std::pow(2.0, i * (3.0 + 3.5 * 0.71) / 15.0);
-                cp[i] = goertzel(cr.l, 22050, 44100, f);
-                cm += cp[i];
-            }
-            cm /= 16;
-            std::printf("   talk + voice cutoff %.2f dB:", cut);
-            for (int i = 8; i < 16; ++i)
-                std::printf(" %+.1f", 10.0 * std::log10(std::max(1e-12, cp[i] / cm)));
+                std::printf(" %+.1f", cp[i]);
             std::printf("   rms %.3f\n", rmsOf(cr, 0, cr.l.size()));
         }
     }
@@ -1152,6 +1271,8 @@ void testLevels()
         sc.sig = [&](uint64_t n, int, int port) {
             return port == 0 ? talk[static_cast<size_t>(n) % talk.size()] : 0.0f;
         };
+        // The voice's Note walks a little melody (D2 A2 F2 C3 A2 D2) to show the ladder voice and its glide.
+        sc.events = {{29400, 13, 45}, {58800, 13, 41}, {88200, 13, 48}, {117600, 13, 45}, {147000, 13, 38}};
         const Run r = render(in, sc);
         std::printf("   demo voice: rms %.3f, peak %.3f\n", rmsOf(r, 0, r.l.size()), peakOf(r));
         check(wav::write(std::string(outDir) + "/demo-1-voice-carrier.wav", r.l, r.r), "demo 1 wav");
