@@ -395,6 +395,25 @@ double goertzel(const std::vector<float>& x, size_t from, size_t len, double fre
     }
     return (s1 * s1 + s2 * s2 - c * s1 * s2) / (static_cast<double>(len) * len);
 }
+// Hann-windowed single-frequency power (mean square of a coherent sine): sidelobes far below the
+// rectangular window's, so weak components near strong ones (aliases, rumble) read true.
+double goertzelHann(const std::vector<float>& x, size_t from, size_t len, double freq, double fs = 44100.0)
+{
+    if (from + len > x.size())
+        return 0;
+    const double w = 2.0 * 3.141592653589793 * freq / fs;
+    double sr = 0, si = 0, ws = 0;
+    for (size_t i = 0; i < len; ++i)
+    {
+        const double win = 0.5 - 0.5 * std::cos(2.0 * 3.141592653589793 * i / static_cast<double>(len - 1));
+        const double v = static_cast<double>(x[from + i]) * win;
+        sr += v * std::cos(w * i);
+        si -= v * std::sin(w * i);
+        ws += win;
+    }
+    const double amp = 2.0 * (sr * sr + si * si) / (ws * ws);
+    return 0.5 * amp; // power of the sine
+}
 
 
 float testSignal(uint64_t f, int ch, int port)
@@ -1056,6 +1075,100 @@ void testFormants()
                     a.first, a.second, b.first, b.second);
         check(a.first > 4.0 * b.first, "600 Hz modulator tone opens the 600 Hz band, not 1800 Hz");
         check(b.second > 4.0 * a.second, "1800 Hz modulator tone opens the 1800 Hz band, not 600 Hz");
+    }
+    // Coherent bank response: the same sine on the modulator and the carrier, swept across every Moog band
+    // centre and every internal crossover edge. A smooth bank recombines this with a small spread in level.
+    {
+        static const double sweep[] = {89.2, 159.0, 178.3, 200.0, 224.5, 252.0, 282.6, 317.0, 356.1, 400.0,
+                                       449.0, 504.0, 565.6, 635.0, 712.7, 800.0, 898.0, 1008.0, 1131.5, 1270.0,
+                                       1425.6, 1600.0, 1796.0, 2016.0, 2262.9, 2540.0, 2850.9, 3200.0, 3591.9, 4032.0,
+                                       4526.3};
+        std::vector<double> pw;
+        for (double f : sweep)
+        {
+            Instance in;
+            in.set(1, 1);    // Mod src = In L
+            in.set(2, 2);    // Carrier = In L (the same signal)
+            in.set(10, 0.0); // sibilance off
+            in.set(22, 0.0); // tolerance off
+            in.activate();
+            Spec sc;
+            sc.frames = 44100;
+            sc.sig = [&](uint64_t n, int ch, int port) {
+                const double t = static_cast<double>(n) / 44100.0;
+                return port == 0 ? static_cast<float>(0.25 * std::sin(6.283185307179586 * f * t)) : 0.0f;
+            };
+            const Run r = render(in, sc);
+            in.deactivate();
+            pw.push_back(goertzel(r.l, 22050, 22050, f));
+        }
+        std::vector<double> sorted = pw;
+        std::sort(sorted.begin(), sorted.end());
+        const double med = sorted[sorted.size() / 2];
+        double lo = 1e9, hi = -1e9, loMid = 1e9, hiMid = -1e9;
+        for (size_t si = 0; si < pw.size(); ++si)
+        {
+            const double d = 10.0 * std::log10(pw[si] / med + 1e-30);
+            lo = std::min(lo, d);
+            hi = std::max(hi, d);
+            if (si > 0) // skip the deliberately trimmed wide low band's centre
+            {
+                loMid = std::min(loMid, d);
+                hiMid = std::max(hiMid, d);
+            }
+        }
+        std::printf("   bank response sweep: all bands %.1f..%.1f dB (%.1f); bands 1..15 %.1f..%.1f dB (%.1f)\n",
+                    lo, hi, hi - lo, loMid, hiMid, hiMid - loMid);
+        check(hiMid - loMid < 8.0, "coherent bank response is flat across the 15 mid and high bands");
+    }
+    // Sub-bass rumble high-pass: a 45 Hz sine must sit well below an 80 Hz sine.
+    {
+        auto lowPower = [&](double f) {
+            Instance in;
+            in.set(1, 1);
+            in.set(2, 2);
+            in.set(10, 0.0);
+            in.set(22, 0.0);
+            in.activate();
+            Spec sc;
+            sc.frames = 44100;
+            sc.sig = [&](uint64_t n, int ch, int port) {
+                const double t = static_cast<double>(n) / 44100.0;
+                return port == 0 ? static_cast<float>(0.25 * std::sin(6.283185307179586 * f * t)) : 0.0f;
+            };
+            const Run r = render(in, sc);
+            in.deactivate();
+            return goertzel(r.l, 22050, 22050, f);
+        };
+        const double p45 = lowPower(45.0), p80 = lowPower(80.0);
+        std::printf("   sub-bass: 45 Hz %.2e vs 80 Hz %.2e (%.1f dB)\n", p45, p80, 10.0 * std::log10(p45 / p80));
+        check(p45 < 0.12 * p80, "the 45 Hz high-pass removes sub-bass rumble");
+    }
+    // Aliasing: high saw note through one open band; measure the harmonic at 3x the note against the alias
+    // that a 1x-sampled PolyBLEP saw produces at 2992 Hz from its 45th harmonic.
+    {
+        Instance in;
+        in.set(2, 0);    // Carrier = Voice
+        in.set(11, 0);   // Wave = Saw
+        in.set(13, 84);  // Note = C6 (1046.5 Hz)
+        in.set(15, 1.0); // Cutoff max (12 kHz)
+        in.set(16, 0.0); // Resonance 0
+        in.set(10, 0.0); // sibilance off
+        in.set(22, 0.0); // tolerance off
+        in.activate();
+        Spec sc;
+        sc.frames = 44100;
+        sc.sig = [&](uint64_t n, int ch, int port) {
+            const double t = static_cast<double>(n) / 44100.0;
+            return port == 0 ? static_cast<float>(0.25 * std::sin(6.283185307179586 * 2851.0 * t)) : 0.0f;
+        };
+        const Run r = render(in, sc);
+        in.deactivate();
+        const double tone = goertzelHann(r.l, 22050, 22050, 3139.5);
+        const double alias = goertzelHann(r.l, 22050, 22050, 2992.5);
+        std::printf("   saw alias: 3rd harmonic %.2e, 2992.5 Hz alias %.2e (%.1f dB)\n", tone, alias,
+                    10.0 * std::log10(alias / std::max(1e-30, tone)));
+        check(alias < 0.002 * tone, "the oversampled voice keeps saw aliasing low");
     }
     // The DIRECT high channel (the Moog vocoder's above-5080 Hz path): white-noise modulator, Sibilance 0 vs 1.
     double sib[2] = {0, 0};

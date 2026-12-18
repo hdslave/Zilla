@@ -152,7 +152,8 @@ class Vocoder final : public PluginBase
     {
         alignas(16) float anA1[kBands] {}, anA2[kBands] {}, anA3[kBands] {};
         alignas(16) float syA1[kBands] {}, syA2[kBands] {}, syA3[kBands] {};
-        alignas(16) float qInv[kBands] {}; // 1/Q of the stages: the band-pass outputs are scaled by it (unit peak gain)
+        alignas(16) float qInv[kBands] {};   // 1/Q of the analysis stages: band outputs scaled by it (unit peak gain)
+        alignas(16) float syQInv[kBands] {}; // 1/Q of the synthesis stages (slightly wider: 0.8 x the analysis Q)
         alignas(16) float an1S1[kBands] {}, an1S2[kBands] {}; // analyzer, first 2-pole band-pass
         alignas(16) float anS1[kBands] {}, anS2[kBands] {};   // analyzer, second 2-pole band-pass (the band output)
         alignas(16) float sy1S1[kBands] {}, sy1S2[kBands] {}; // synthesizer, first 2-pole band-pass
@@ -205,10 +206,22 @@ class Vocoder final : public PluginBase
     float drift1C_ = 1.0f, drift1S_ = 0.0f, drift1DC_ = 1.0f, drift1DS_ = 0.0f;
     float drift2C_ = 1.0f, drift2S_ = 0.0f, drift2DC_ = 1.0f, drift2DS_ = 0.0f;
     // The built-in carrier voice's own spectral voicing: two first-order shelves that tilt it up by about
-    // (f / 159 Hz)^0.55 (about +6.6 dB of power per octave above 159 Hz, within +-1 dB to 4.5 kHz), so a low saw
-    // note lands in the 16 bands with the same warm, even balance as a flat (noise) carrier would.
+    // (f / 159 Hz)^0.65 (about +3.9 dB of power per octave above 159 Hz, within +-1 dB from 178 Hz to 4.5 kHz),
+    // so a low saw note lands in the 16 bands with the same warm, even balance as a flat (noise) carrier would.
     float sh1B0_ = 1.0f, sh1B1_ = 0.0f, sh1A1_ = 0.0f, sh1X1_ = 0.0f, sh1Y1_ = 0.0f;
     float sh2B0_ = 1.0f, sh2B1_ = 0.0f, sh2A1_ = 0.0f, sh2X1_ = 0.0f, sh2Y1_ = 0.0f;
+
+    // The voice runs at 2x the host rate (oscillator, ladder saturation and shelves), then a 16-tap
+    // windowed-sinc decimator drops it back: this keeps the boosted saw's aliasing and saturation products out
+    // of the audio band. The shelves and ladder coefficients are set for the 2x rate in onActivate/tuning.
+    static constexpr uint32_t kDecTaps = 16;
+    float decTaps_[kDecTaps] {};
+    float decZ_[kDecTaps] {};
+
+    // 45 Hz 2-pole Butterworth high-passes on the modulator and on the wet output: mic-pre rumble cannot pump
+    // the 50..159 Hz low band, and nothing below Moog's 50 Hz bottom leaves the plug-in.
+    float hpA1_ = 0.0f, hpA2_ = 0.0f, hpA3_ = 0.0f, hpK_ = 1.41421356f;
+    float modHpS1_ = 0.0f, modHpS2_ = 0.0f, wetHpS1_ = 0.0f, wetHpS2_ = 0.0f;
 
     inline float voiceLadder(float x)
     {

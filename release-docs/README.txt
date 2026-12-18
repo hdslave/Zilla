@@ -4,15 +4,18 @@ hdslave Syllable 0.1.0
 A vintage-style 16-channel vocoder effect for the SP-16 (CLAP id com.hdslave.syllable),
 built around the channel layout of the 1979 Moog 16-channel vocoder (Model 327A / MBVO):
 a wide 50..159 Hz low band, then fifteen four-semitone (major-third) bands from 159 Hz to
-5080 Hz, each split by a 4-pole (two cascaded 2-pole) band-pass filter; a DIRECT high
-channel above 5080 Hz (Sibilance, 5080..15000 Hz); the Hiss / Buzz selector and Balance;
-smooth envelope followers with a fast attack and a long singing release; analog tolerance.
+5080 Hz, each split by a 4-pole (two cascaded 2-pole) band-pass filter; a phase-aligned
+synthesis bank (alternating band polarity, slightly wider synthesis bands); 45 Hz rumble
+high-passes on the modulator and wet output; a DIRECT high channel above 5080 Hz
+(Sibilance, 5080..15000 Hz); the Hiss / Buzz selector and Balance; smooth envelope
+followers with a fast attack and a long singing release; analog tolerance.
 
   A modulator and a carrier, each routable. The modulator opens sixteen bands and
   the carrier is filtered into the same bands and shaped by them. A built-in
   monophonic carrier voice (one oscillator into a four-pole ladder low-pass filter, with
-  a little input-stage saturation, analog pitch drift and its own brightness shelves)
-  can supply the carrier when no other source is wired up.
+  a little input-stage saturation, analog pitch drift and its own brightness shelves,
+  all oversampled 2x with a 16-tap decimator) can supply the carrier when no other source
+  is wired up.
 
 ROUTING
 
@@ -66,7 +69,7 @@ ENCODERS (four pages of six)
   Drive is soft saturation with unity small-signal gain (off by default). The
   built-in voice is a saw, square or triangle through a 4-pole ladder low-pass
   (default note A1, 55 Hz, whose harmonics fill all sixteen channels; cutoff
-  5.95 kHz, 18% resonance, 25 ms glide, -9 dB level).
+  5.95 kHz, 18% resonance, 25 ms glide, -9 dB level), oversampled 2x for clean highs.
 
 PRESETS
 
@@ -85,7 +88,7 @@ STATUS
   1 skipped: the notes group, which does not apply to an effect) and --unit on
   the ARM build under qemu-arm (34 passed, 0 failed, 0 warnings, 1 skipped). Not
   yet run on a physical SP-16 or in DriftOS, and not yet listened to by ear. The
-  instruction count is an emulated Cortex-A9 figure (47,291.5 average, 47,302 max
+  instruction count is an emulated Cortex-A9 figure (64,432.8 average, 64,443 max
   per 64-frame callback).
 
 MIT licence; notices in LICENSES.txt.
