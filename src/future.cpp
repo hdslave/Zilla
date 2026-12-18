@@ -214,61 +214,55 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
         vst1q_f32(&bands_.an1S2[b], p2);
     };
 
-    // Per-sample follower: fixed power pole, then the gain approaches this tick's target
-    // (fTgt_/fCoef_, set at tick boundaries by updateFutureTargets) with the per-band pole chosen
-    // there. Everything continuous is per-sample and everything segmented is tick-aligned, so
-    // host block splits cannot change the result (measured discipline from Retro).
-    auto runFollowers = [&](uint32_t b)
-    {
-        float32x4_t env = vld1q_f32(&bands_.env[b]);
-        const float32x4_t gg = vld1q_f32(&fGain_[b]);
-        const float32x4_t tgt = vld1q_f32(&fTgt_[b]);
-        const float32x4_t coef = vld1q_f32(&fCoef_[b]);
-        float32x4_t gain = vld1q_f32(&fGate_[b]);
-        if (! hold)
-        {
-            for (uint32_t k = 0; k < n; ++k)
-            {
-                const float32x4_t band = vld1q_f32(&envScratch_[k][b]);
-                const float32x4_t r2 = vmulq_f32(band, band); // band power input
-                env = vmlaq_f32(env, smv, vsubq_f32(r2, env));
-                gain = vmlaq_f32(gain, coef, vsubq_f32(tgt, gain));
-                vst1q_f32(&envScratch_[k][b], vmulq_f32(gain, gg));
-            }
-            vst1q_f32(&bands_.env[b], env);
-        }
-        else
-        {
-            for (uint32_t k = 0; k < n; ++k)
-                vst1q_f32(&envScratch_[k][b], vmulq_f32(gain, gg));
-        }
-        vst1q_f32(&fGate_[b], gain);
-    };
-
-    auto runSynthesis = [&](auto lpfTag, uint32_t b)
+    // Follower + synthesis fused per group (rev 21 optimisation, sound locked): analysis stays a
+    // separate pass (register discipline), but the follower no longer round-trips gains through
+    // envScratch - the synthesis filter consumes the gain register directly in the same loop.
+    // Identical intrinsics in identical order per sample; only the scratch store/load pair and
+    // the second loop's overhead are removed. Kept only while the bench and the audio hash agree.
+    auto runFollowerSynthesis = [&](auto lpfTag, uint32_t b)
     {
         constexpr bool LPF = decltype(lpfTag)::value;
         const float32x4_t a1 = vld1q_f32(&bands_.syA1[b]);
         const float32x4_t a2 = vld1q_f32(&bands_.syA2[b]);
         const float32x4_t a3 = vld1q_f32(&bands_.syA3[b]);
         const uint32x4_t sel = LPF ? lpfMask : zeroMask;
-        float32x4_t p1 = vld1q_f32(&bands_.sy1S1[b]);
-        float32x4_t p2 = vld1q_f32(&bands_.sy1S2[b]);
+        float32x4_t sp1 = vld1q_f32(&bands_.sy1S1[b]);
+        float32x4_t sp2 = vld1q_f32(&bands_.sy1S2[b]);
+        float32x4_t env = vld1q_f32(&bands_.env[b]);
+        const float32x4_t gg = vld1q_f32(&fGain_[b]);
+        const float32x4_t tgt = vld1q_f32(&fTgt_[b]);
+        const float32x4_t coef = vld1q_f32(&fCoef_[b]);
+        float32x4_t gain = vld1q_f32(&fGate_[b]);
         for (uint32_t k = 0; k < n; ++k)
         {
+            float32x4_t vca;
+            if (! hold)
+            {
+                const float32x4_t band = vld1q_f32(&envScratch_[k][b]);
+                const float32x4_t r2 = vmulq_f32(band, band); // band power input
+                env = vmlaq_f32(env, smv, vsubq_f32(r2, env));
+                gain = vmlaq_f32(gain, coef, vsubq_f32(tgt, gain));
+                vca = vmulq_f32(gain, gg);
+            }
+            else
+            {
+                vca = vmulq_f32(gain, gg);
+            }
             // Digital order: filter the carrier first, then apply the (gated) envelope gain.
             const float32x4_t y = vdupq_n_f32(carrier[k]);
-            float32x4_t v3 = vsubq_f32(y, p2);
-            float32x4_t v1 = vaddq_f32(vmulq_f32(a1, p1), vmulq_f32(a2, v3));
-            float32x4_t v2 = vaddq_f32(vaddq_f32(p2, vmulq_f32(a2, p1)), vmulq_f32(a3, v3));
-            p1 = vsubq_f32(vaddq_f32(v1, v1), p1);
-            p2 = vsubq_f32(vaddq_f32(v2, v2), p2);
+            float32x4_t v3 = vsubq_f32(y, sp2);
+            float32x4_t v1 = vaddq_f32(vmulq_f32(a1, sp1), vmulq_f32(a2, v3));
+            float32x4_t v2 = vaddq_f32(vaddq_f32(sp2, vmulq_f32(a2, sp1)), vmulq_f32(a3, v3));
+            sp1 = vsubq_f32(vaddq_f32(v1, v1), sp1);
+            sp2 = vsubq_f32(vaddq_f32(v2, v2), sp2);
             const float32x4_t band = LPF ? vbslq_f32(sel, v2, v1) : v1; // single-stage (parked stage skipped)
-            const float32x4_t vca = vld1q_f32(&envScratch_[k][b]);
             vst1q_f32(&envScratch_[k][b], vmulq_f32(band, vca));
         }
-        vst1q_f32(&bands_.sy1S1[b], p1);
-        vst1q_f32(&bands_.sy1S2[b], p2);
+        if (! hold)
+            vst1q_f32(&bands_.env[b], env);
+        vst1q_f32(&bands_.sy1S1[b], sp1);
+        vst1q_f32(&bands_.sy1S2[b], sp2);
+        vst1q_f32(&fGate_[b], gain);
     };
 
     for (uint32_t b = 0; b < kBands; b += 4)
@@ -276,14 +270,12 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
         if (b == 0)
         {
             runAnalysisFilter(std::true_type{}, b);
-            runFollowers(b);
-            runSynthesis(std::true_type{}, b);
+            runFollowerSynthesis(std::true_type{}, b);
         }
         else
         {
             runAnalysisFilter(std::false_type{}, b);
-            runFollowers(b);
-            runSynthesis(std::false_type{}, b);
+            runFollowerSynthesis(std::false_type{}, b);
         }
     }
     // Mirror the power envelope into bands_.sm2 (Retro's meter/sleep source): publishLevels sqrt's
