@@ -653,12 +653,12 @@ void testMeta()
 {
     std::printf("-- metadata, parameters, state, presets\n");
     Instance in;
-    check(in.count() == 24, "24 parameters");
+    check(in.count() == 28, "28 parameters");
     for (uint32_t i = 0; i < in.count(); ++i)
     {
         clap_param_info_t info{};
         check(in.params->get_info(in.p, i, &info), "param info");
-        check(info.id == i + 1, "parameter ids are 1..24 in order");
+        check(info.id == i + 1, "parameter ids are 1..28 in order");
         check(info.max_value > info.min_value, "ranges");
         char text[64];
         check(in.params->value_to_text(in.p, info.id, info.default_value, text, sizeof text), "value text");
@@ -671,11 +671,12 @@ void testMeta()
           "aux input stereo, not main");
     check(in.ports->get(in.p, 0, false, &pi) && (pi.flags & CLAP_AUDIO_PORT_IS_MAIN) && pi.channel_count == 2,
           "main output stereo");
-    check(in.pages->count(in.p) == 4, "four encoder pages");
+    check(in.pages->count(in.p) == 5, "five encoder pages");
     clap_remote_controls_page_t page{};
     check(in.pages->get(in.p, 0, &page) && page.param_ids[0] == 1 && page.param_ids[5] == 6, "Vocoder page");
     check(in.pages->get(in.p, 1, &page) && page.param_ids[0] == 7 && page.param_ids[5] == 23, "Response page");
     check(in.pages->get(in.p, 3, &page) && page.param_ids[0] == 18 && page.param_ids[4] == 22 && page.param_ids[5] == 24, "Output page");
+    check(in.pages->get(in.p, 4, &page) && page.param_ids[0] == 25 && page.param_ids[3] == 28 && page.param_ids[4] == CLAP_INVALID_ID, "Chord page");
 
     // Text round trips on the choice, note and time parameters.
     struct Case
@@ -683,7 +684,7 @@ void testMeta()
         clap_id id;
         double v;
     };
-    for (const Case& c : {Case{1, 3}, Case{2, 6}, Case{9, 1}, Case{12, 2}, Case{13, 69}, Case{7, 0.7}, Case{15, 0.3}, Case{23, 2}, Case{24, -0.6}, Case{24, 0.6}})
+    for (const Case& c : {Case{1, 3}, Case{2, 6}, Case{9, 1}, Case{12, 2}, Case{13, 69}, Case{7, 0.7}, Case{15, 0.3}, Case{23, 2}, Case{24, -0.6}, Case{24, 0.6}, Case{25, 0}, Case{25, 45}, Case{28, 60}})
     {
         char text[64];
         double back = -1;
@@ -697,7 +698,7 @@ void testMeta()
     in.set(4, 0.5);
     in.set(9, 1.0);
     auto bytes = in.saveState();
-    check(bytes.size() == 291, "state size");
+    check(bytes.size() == 339, "state size");
     Instance b;
     b.loadState(bytes);
     check(b.saveState() == bytes, "state bytes stable");
@@ -712,9 +713,9 @@ void testMeta()
     in.deactivate();
     b.deactivate();
 
-    // Presets: all seven load, an unknown key is refused.
+    // Presets: all eight load, an unknown key is refused.
     for (const char* key : {"classic-16", "shortwave-77", "deep-oracle", "whisper-line", "tape-choir", "arcade-robot",
-                            "track-carrier", "send-split"})
+                            "track-carrier", "send-split", "chorale-5"})
         check(in.preset(key), key);
     check(! in.preset("no-such-preset"), "unknown preset refused");
     check(in.preset("classic-16") && std::fabs(in.value(3) - 0.0) < 1e-9, "preset resets Shift");
@@ -853,6 +854,71 @@ void testVoicePitch()
                 c3, ds3, ds3atDs3, c3atDs3);
     check(c3 > 4.0 * ds3, "C3 note sounds at 130.8 Hz, not D#3");
     check(ds3atDs3 > 4.0 * c3atDs3, "D#3 note sounds at 155.6 Hz, not C3");
+
+    // Polyphony: Note2..Note5 add sounding voices. A C-major stack (C3 E3 G3 C4 E4) must put energy at every
+    // chord tone, and clearing them (Off) must give the monophonic sound back.
+    auto atChord = [&](bool chord, double freq) {
+        Instance in;
+        in.set(13, 48); // C3
+        if (chord)
+        {
+            in.set(25, 52); // E3
+            in.set(26, 55); // G3
+            in.set(27, 60); // C4
+            in.set(28, 64); // E4
+        }
+        in.set(10, 0.0);
+        in.set(22, 0.0);
+        in.set(15, 1.0);
+        in.set(16, 0.0);
+        in.set(23, 0); // Buzz mode
+        in.activate();
+        Spec sc;
+        sc.frames = 44100;
+        sc.sig = signal;
+        const Run r = render(in, sc);
+        in.deactivate();
+        return goertzel(r.l, 11025, 22050, freq);
+    };
+    const double chordFreqs[5] = {130.8128, 164.8138, 195.9977, 261.6256, 329.6276};
+    double chordMin = 1e30;
+    for (double f : chordFreqs)
+        chordMin = std::min(chordMin, atChord(true, f));
+    const double monoE4 = atChord(false, 329.6276);
+    std::printf("   poly chord: weakest chord tone %.3e, monophonic E4 %.3e\n", chordMin, monoE4);
+    check(chordMin > 3.0 * monoE4, "five voices sound together (chord tones present, mono lacks them)");
+    {
+        // Level: the five-voice sum is normalised by the sounding count, so the overall RMS stays comparable
+        // to the monophonic patch (within a factor of two either way).
+        auto renderChord = [&](bool chord) {
+            Instance in;
+            in.set(13, 48);
+            if (chord)
+            {
+                in.set(25, 52);
+                in.set(26, 55);
+                in.set(27, 60);
+                in.set(28, 64);
+            }
+            in.set(10, 0.0);
+            in.set(22, 0.0);
+            in.set(15, 1.0);
+            in.set(16, 0.0);
+            in.set(23, 0);
+            in.activate();
+            Spec sc;
+            sc.frames = 44100;
+            sc.sig = signal;
+            const Run r = render(in, sc);
+            in.deactivate();
+            return r;
+        };
+        const Run rm = renderChord(false), rc = renderChord(true);
+        const double rmsM = rmsOf(rm, 11025, 44100), rmsC = rmsOf(rc, 11025, 44100);
+        std::printf("   poly level: RMS mono %.4f, chord %.4f\n", rmsM, rmsC);
+        check(maxDiff(rm, rc) > 1e-3, "chord voices change the sound");
+        check(rmsC > 0.5 * rmsM && rmsC < 2.0 * rmsM, "chord level stays comparable to monophonic");
+    }
 }
 
 void testEnvelopeAndHold()
@@ -1526,15 +1592,34 @@ void testLevels()
         sc.sig = [&](uint64_t n, int, int port) {
             return port == 0 ? talk[static_cast<size_t>(n) % talk.size()] : 0.0f;
         };
-        // The voice's Note walks a little melody (D2 A2 F2 C3 A2 D2) to show the ladder voice and its glide.
-        sc.events = {{29400, 13, 31}, {58800, 13, 35}, {88200, 13, 30}, {117600, 13, 31}, {147000, 13, 33}};
-        // Pitch-bent phrases: a final 2.2 s hold with Fine bends (+38, -32, +18 cents) so the glide slope, drift
-        // wobble and ladder tracking can be heard as a continuous analog-style bend, not note steps.
-        // The Fine events only change the voice pitch target; Glide (900 ms in Classic 16) slows the bend into a sweep.
+        // Chorale: five voices (Note + Note2..Note5) hold a chord each second and glide between them:
+        // C major -> A minor -> F major -> G major, then a final C hold with a pitch bend.
+        // Stored note values are plain MIDI notes; 0 would mean Off.
+        struct Chord { int n[5]; };
+        const Chord chords[4] = {{{48, 52, 55, 60, 64}},   // C  (C3 E3 G3 C4 E4)
+                                 {{45, 52, 57, 60, 64}},   // Am (A2 E3 A3 C4 E4) voiced in close position
+                                 {{41, 48, 53, 57, 60}},   // F  (F2 C3 F3 A3 C4)
+                                 {{43, 47, 50, 55, 59}}};  // G  (G2 B2 D3 G3 B3)
+        for (int c = 0; c < 4; ++c)
+        {
+            const uint64_t at = static_cast<uint64_t>(c) * 44100;
+            sc.events.push_back({at, 13, static_cast<double>(chords[c].n[0])});
+            sc.events.push_back({at, 25, static_cast<double>(chords[c].n[1])});
+            sc.events.push_back({at, 26, static_cast<double>(chords[c].n[2])});
+            sc.events.push_back({at, 27, static_cast<double>(chords[c].n[3])});
+            sc.events.push_back({at, 28, static_cast<double>(chords[c].n[4])});
+        }
+        // Final 1 s: back to C with a slow Fine bend, so the glide slope, drift wobble and ladder tracking
+        // can be heard as a continuous analog-style bend, not note steps.
+        sc.events.push_back({176400, 13, 48});
+        sc.events.push_back({176400, 25, 52});
+        sc.events.push_back({176400, 26, 55});
+        sc.events.push_back({176400, 27, 60});
+        sc.events.push_back({176400, 28, 64});
         for (uint64_t at = 176400; at < frames; at += 2205)
         {
             const double ph = static_cast<double>(at - 176400) / 22050.0;
-            const double cents = 34.0 * std::sin(6.283185307179586 * 0.55 * ph) + 12.0 * std::sin(6.283185307179586 * 0.23 * ph + 1.3);
+            const double cents = 30.0 * std::sin(6.283185307179586 * 0.55 * ph);
             sc.events.push_back({at, 14, cents});
         }
         const Run r = render(in, sc);
@@ -1572,7 +1657,7 @@ void testLevels()
     // Demo 3: every bundled preset, 1.6 s each.
     {
         const char* keys[] = {"classic-16", "shortwave-77", "deep-oracle", "whisper-line",
-                              "tape-choir", "arcade-robot", "track-carrier", "send-split"};
+                              "tape-choir", "arcade-robot", "track-carrier", "send-split", "chorale-5"};
         std::vector<float> ml, mr;
         for (const char* key : keys)
         {
@@ -1608,6 +1693,34 @@ void testLevels()
             };
             const Run r = render(in, sc);
             std::printf("   preset %-12s rms %.3f, peak %.3f\n", key, rmsOf(r, 0, r.l.size()), peakOf(r));
+            ml.insert(ml.end(), r.l.begin(), r.l.end());
+            mr.insert(mr.end(), r.r.begin(), r.r.end());
+            in.deactivate();
+        }
+        // Chorale section: the Classic 16 patch with a five-voice carrier holding four chords in turn
+        // (C - Am - F - G), each gliding into the next, over the same talk modulator.
+        {
+            Instance in;
+            in.preset("classic-16");
+            in.activate();
+            const size_t n = 44100 * 4;
+            Spec sc;
+            sc.frames = n;
+            sc.sig = [&](uint64_t i, int, int port) {
+                return port == 0 ? talk[static_cast<size_t>(i) % talk.size()] : 0.0f;
+            };
+            const int chords[4][5] = {{48, 52, 55, 60, 64}, {45, 52, 57, 60, 64}, {41, 48, 53, 57, 60}, {43, 47, 50, 55, 59}};
+            for (int c = 0; c < 4; ++c)
+            {
+                const uint64_t at = static_cast<uint64_t>(c) * 44100;
+                sc.events.push_back({at, 13, static_cast<double>(chords[c][0])});
+                sc.events.push_back({at, 25, static_cast<double>(chords[c][1])});
+                sc.events.push_back({at, 26, static_cast<double>(chords[c][2])});
+                sc.events.push_back({at, 27, static_cast<double>(chords[c][3])});
+                sc.events.push_back({at, 28, static_cast<double>(chords[c][4])});
+            }
+            const Run r = render(in, sc);
+            std::printf("   preset %-12s rms %.3f, peak %.3f\n", "chorale", rmsOf(r, 0, r.l.size()), peakOf(r));
             ml.insert(ml.end(), r.l.begin(), r.l.end());
             mr.insert(mr.end(), r.r.begin(), r.r.end());
             in.deactivate();

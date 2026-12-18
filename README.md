@@ -25,8 +25,9 @@ The **modulator** (usually a voice) opens the bands; the **carrier** (usually a 
 bands and shaped by them. Both are routable:
 
 - **Modulator**: the main input's left, right or mono sum, or the optional aux input's left, right or mono sum.
-- **Carrier**: the built-in monophonic voice (one oscillator, a four-pole Moog-style ladder low-pass with a touch
-  of input-stage saturation and analog pitch drift, and two brightness shelves of its own), or any of the same
+- **Carrier**: the built-in five-voice synth (Note plus Note 2–5, up to five oscillators summed into one
+  four-pole Moog-style ladder low-pass with a touch of input-stage saturation, analog pitch drift and two
+  brightness shelves; with only Note set it is exactly the old monophonic voice), or any of the same
   six input choices.
 
 That covers the three ways a vocoder is used on the SP-16:
@@ -40,10 +41,11 @@ That covers the three ways a vocoder is used on the SP-16:
 - On hosts that route a **second audio input** to a plug-in (the aux port, SPEC 3.3), `Aux L`, `Aux R` and
   `Aux L+R` pick the other track or bus there. DriftOS feeds silence to input ports other than the main one, so on
   DriftOS use the SEND FX split above; the aux choices stay silent until a host routes them.
-- The built-in voice is monophonic: one oscillator (saw, square or triangle) through a four-pole ladder low-pass.
-  DriftOS does not send notes to effects, so its pitch is the `Note` control; turn it with the encoder or a
-  sequencer step lock. Its default note is a low A1 (55 Hz), whose harmonics land in every one of the sixteen
-  Moog channels.
+- The built-in voice is a five-voice synth: `Note` plus `Note 2`–`Note 5` (each 0 = Off, otherwise a MIDI
+  note) on the Chord page, all gliding together through the one shared ladder. DriftOS does not send notes to
+  effects, so pitch is the `Note` controls; turn them with the encoders or sequencer step locks. The default
+  is a single low A1 (55 Hz) whose harmonics land in every one of the sixteen Moog channels; set the Chord
+  notes for five-voice chords (see the `Chorale 5` preset).
 
 ## Signal path
 
@@ -182,7 +184,7 @@ redraws only happen while the page is open; a sleeping plug-in does not cost any
 
 ## Presets
 
-Eight bundled factory presets (load keys are permanent):
+Nine bundled factory presets (load keys are permanent):
 
 | Key | Name | Character |
 | --- | --- | --- |
@@ -194,6 +196,7 @@ Eight bundled factory presets (load keys are permanent):
 | `arcade-robot` | Arcade Robot | Square voice at C2, sharp bands, short envelopes, Drive and Hiss-leaning Balance |
 | `track-carrier` | Track Carrier | Modulator from `In L`, carrier from `Aux L+R` (for hosts with a routed aux input) |
 | `send-split` | Send Split | Modulator from `In L`, carrier from `In R` (the SEND FX / dual-mono routing) |
+| `chorale-5` | Chorale 5 | Five-voice C-major carrier (C3 E3 G3 C4 E4) through one shared ladder, slower 60 ms glide, longer release for singing chords |
 
 ## Sound design: what is vintage here
 
@@ -260,7 +263,9 @@ Eight bundled factory presets (load keys are permanent):
 - **Warm, anti-aliased carrier**: a Moog-style 24 dB/oct ladder low-pass (four TPT one-poles in their
   one-multiply integrator form, solved zero-delay with feedback) with mild input-pair saturation and subtle
   analog drift, defaulting to a low, harmonic-rich A1 note. Because a plain saw through the Moog channeliser is naturally dark at the top, the built-in voice carries
-  its own brightness shelves (about `(f / 159 Hz)^0.65`, two first-order sections); external carriers are left
+  its own brightness shelves (about `(f / 159 Hz)^0.65`, two first-order sections); with chord notes set, the
+  five oscillators sum into the same single ladder (one filter, so a chord costs oscillators, not filters) and
+  are normalised by the sounding count; external carriers are left
   with the neutral bank voicing, so a neutral carrier (such as white noise) still lands where its own spectrum
   says. The oscillator, ladder and shelves run oversampled 2× and pass a 16-tap windowed-sinc decimator, so the
   boosted highs and the ladder's saturation stay clean: a high saw note (C6) measured against the 3rd harmonic
@@ -302,8 +307,8 @@ multiply-add (VFPv4 is not legal). A 64-frame callback at 44.1 kHz is 1.45 ms.
   `CLAP_PROCESS_SLEEP`; the built-in oscillator phase is frozen with the rest, so a wake is bit-identical to a host
   that kept calling process (checked against the conformance kit's sleep modes).
 - **Measured**: with the default `Classic 16` patch and the conformance kit's test signal, after warm-up, a 64-frame
-  `process` call costs **58,289.7 guest instructions average, 58,298 max** (GCC 11.4, `qemu-arm -cpu cortex-a9`,
-  AArch32 NEON path; 58,019.7 in revision 12, 57,575.7 in revisions 10 and 11, 57,110.7 in revision 9, 59,407.8 in revision 8, 59,600.6 in revision 7, 61,041.3 in
+  `process` call costs **58,998.7 guest instructions average, 59,007 max** (GCC 11.4, `qemu-arm -cpu cortex-a9`,
+  AArch32 NEON path; 58,289.7 in revision 13, 58,019.7 in revision 12, 57,575.7 in revisions 10 and 11, 57,110.7 in revision 9, 59,407.8 in revision 8, 59,600.6 in revision 7, 61,041.3 in
   revision 6, 61,272.5 in revision 5, 64,432.8 in revision 4, 47,291.5 with the 4-pole bank before the 2× voice
   and high-passes, 34,221 with the earlier 2-pole banks). The switched DIRECT gate, Hiss-mode synthesized hiss
   and VCA-input Balance add about 0.8 % over revision 9; the wet output-stage saturation adds about 1.3 % over
@@ -342,13 +347,13 @@ the same toolchain file and run it with `--unit` (as the sp16plugins guide descr
 
 ### What was run, and the results
 
-On this Mac (2026-12-17, revision 14), with `sp16plugins` at `7e9603d` and `sp16plugins-check 0.2.0`:
+On this Mac (2026-12-17, revision 15), with `sp16plugins` at `7e9603d` and `sp16plugins-check 0.2.0`:
 
 - Desktop build (Apple clang, arm64): `sp16plugins-check -j 3 build/Syllable.clap` —
   **25 passed, 0 failed, 0 warnings, 1 skipped** (the skipped group is `notes`, which applies to instruments;
   a vocoder effect has no note port). Block sizes 1, 37, random and 1..64 against 64 are **bit-identical**. The
   kit's sleep modes (SLEEP, CONTINUE_IF_NOT_QUIET, TAIL, CONTINUE) wake with **bit-identical** output. Both screen
-  versions pass, state round-trips bit-identically (291 bytes, 24 parameters), and all eight presets load.
+  versions pass, state round-trips bit-identically (339 bytes, 28 parameters), and all nine presets load.
 - Unit build (GCC 11.4, arm-linux-gnueabi, softfp): `--elf-only` — **9 passed, 0 failed, 0 warnings**: 32-bit ARM
   ELF, EABI 5, softfp, ARMv7-A/VFPv3/NEON attributes, glibc symbol versions ≤ 2.13 (newest needed: `GLIBC_2.4`),
   only `clap_entry` exported, only `libc`, `libm` and `ld-linux.so.3` needed.
@@ -357,7 +362,7 @@ On this Mac (2026-12-17, revision 14), with `sp16plugins` at `7e9603d` and `sp16
 - `syllable-plugin-test` (this repo's test host) passes on the desktop and, cross-built, under `qemu-arm` (ALL OK,
   40 s): metadata and parameter text (including `NN% Buzz` / `Balanced` / `NN% Hiss`), state and presets,
   block-size invariance, all six modulator and seven carrier routings differing pairwise, aux input driving the
-  vocoder, note tracking (C3 vs D#3 on 130.8/155.6 Hz: 0.0000/0.0000 and 0.0001/0.0000), Attack (half-rise 15.0 ms
+  vocoder, note tracking (C3 vs D#3 on 130.8/155.6 Hz: 0.0000/0.0000 and 0.0001/0.0000), five-voice chord (weakest chord tone 1.154e-6 vs monophonic E4 1.786e-9; RMS mono 0.0767, chord 0.0646), Attack (half-rise 15.0 ms
   fast vs 42.4 ms slow), Release tails (1.0–1.2 s: short 0.0000, long 0.1138), Hold sustaining (0.1539), sleep/wake,
   screen dirty rectangles and both screen versions, formant tracking with 600/1800 Hz tones (600 Hz modulator:
   600 Hz 2.70e-5 vs 1800 Hz 1.64e-9; 1800 Hz modulator: 1800 Hz 1.01e-5 vs 600 Hz 3.36e-9), coherent bank sweep
@@ -391,9 +396,10 @@ On this Mac (2026-12-17, revision 14), with `sp16plugins` at `7e9603d` and `sp16
 - **No physical SP-16 and no DriftOS session**: the plug-in has not been loaded on the unit or in DriftOS, its panel
   has not been drawn by a host, and no audio has been listened to by ear. The demo files in `docs/demo/` (AAC
   copies of WAVs written by `syllable-plugin-test` into `build/`: a synthetic talk-like modulator with a pitch
-  contour and light aspiration through `Classic 16` with a small low voice melody (D2 A2 F2 C3 A2, ending in a
-  pitch-bent hold), the same
-  modulator through the `Send Split` routing with a saw melody as carrier, and 1.6 s of each preset) are for
+  contour and light aspiration through `Classic 16` as a chorale (five voices holding C – Am – F – G chords,
+  gliding between them, ending in a pitch-bent C hold), the same
+  modulator through the `Send Split` routing with a saw melody as carrier, and 1.6 s of each preset plus a
+  chorale section) are for
   listening on the Mac; they use a synthetic modulator, not a recorded voice. The WAVs from the test are
   peak-normalised to 0.85 before conversion so each take is easy to audition; the RMS figures printed by the test
   are before that normalisation.

@@ -56,7 +56,7 @@ struct PluginDef
 };
 
 
-constexpr uint32_t kMaxParams = 32;
+constexpr uint32_t kMaxParams = 32; // Syllable uses 28
 constexpr uint32_t kMaxFrames = 64; // the largest block: hosts call activate(rate, 1, 64) (SPEC 3, Audio)
 
 // The number of parameters in a table, for PluginDef::paramCount; a table larger than kMaxParams does not compile.

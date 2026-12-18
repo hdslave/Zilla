@@ -2,7 +2,8 @@
 //
 // Syllable: a vintage-style vocoder effect for the SP-16 (sp16plugins SPEC 0.2). A 16-band analysis/synthesis
 // filter bank with diode-style envelope followers, a sibilance (unvoiced noise) path, analog component tolerance, a
-// warm output stage, and a built-in Kerf-style monophonic carrier voice: one oscillator and a resonant low-pass.
+// warm output stage, and a built-in Kerf-style five-voice carrier synth: five oscillators (Note + Note2..Note5)
+// summed into one resonant low-pass.
 // The modulator and the carrier are routable: each can come from the main input, the optional aux input, or the
 // built-in voice (carrier only). Its own page shows the band envelopes and two touch pads.
 #pragma once
@@ -45,9 +46,13 @@ enum VocoderParam : clap_id
     kGain,
     kTolerance,
     kHissMode,
-    kBalance
+    kBalance,
+    kNote2,
+    kNote3,
+    kNote4,
+    kNote5
 };
-constexpr uint32_t kParamCount = 24;
+constexpr uint32_t kParamCount = 28;
 inline uint32_t paramIndex(VocoderParam id)
 {
     return id - 1;
@@ -176,11 +181,21 @@ class Vocoder final : public PluginBase
     void clearFilters();    // filter and follower state only (the idle path keeps the oscillator phase)
     void renderSpan(uint32_t from, uint32_t to, const float* inL, const float* inR, const float* auxL,
                     const float* auxR, float* outL, float* outR);
+    // Polyphonic voice path (voiceCount_ > 1): a thin wrapper used only then, so renderSpan's compiled body --
+    // and its register allocation -- is exactly the monophonic one when the chord is off.
+    void renderSpanPoly(uint32_t from, uint32_t to, const float* inL, const float* inR, const float* auxL,
+                        const float* auxR, float* outL, float* outR);
     void processSegment(const float* mod, const float* carrier, float* wet, uint32_t n);
     void addHissNoise(float* carBuf, uint32_t n);
+    // Chord-note update (voices 2..5) at control rate, in its own function so its branches cannot bloat
+    // controlTick (measured: inlining it grew controlTick by ~900 bytes and cost ~800 instructions/call).
+    __attribute__((noinline)) void updateChordNotes(float basePitch);
+    // The oversampled poly carrier voice, one host frame at a time (kept out of renderSpan's main loop so the
+    // voice loop's registers cannot spill into it: the same separate-function discipline as addHissNoise).
     void updateHissGate();
     void publishLevels();
     bool quietEnough() const { return bands_.envMax < 1e-5f && hissGate_ == 0.0f; }
+    uint32_t activeVoices() const { return voiceCount_; }
     float valueOf(VocoderParam id) const { return static_cast<float>(value(paramIndex(id))); }
 
     Bands bands_;
@@ -191,9 +206,12 @@ class Vocoder final : public PluginBase
     // Per-sample parameter ramps (output stage) and per-control-tick ramps (bank and voice tuning).
     Ramp mixS_, driveS_, sibS_, gainS_, vlevelS_, balS_;
     Ramp shiftT_, spreadT_, sharpT_, tolT_, attackT_, releaseT_, sibHzT_, cutoffT_, resoT_, toneT_, pitchT_;
+    // Chord notes 2..5 glide with the same ramp length as the base note (set wherever pitchT_ is lengthed).
+    Ramp pitch2T_, pitch3T_, pitch4T_, pitch5T_;
     float lastShift_ = 1e9f, lastSpread_ = 1e9f, lastSharp_ = 1e9f, lastTol_ = 1e9f;
     float lastAttack_ = 1e9f, lastRelease_ = 1e9f, lastSibHz_ = 1e9f, lastCut_ = 1e9f, lastRes_ = 1e9f, lastTone_ = 1e9f;
     float lastPitch_ = 1e9f;
+    float lastPitch2_ = 1e9f, lastPitch3_ = 1e9f, lastPitch4_ = 1e9f, lastPitch5_ = 1e9f;
 
     // Envelope followers, sibilance (the DIRECT high channel) and tone.
     float attCoef_ = 0.1f, relCoef_ = 0.001f;
@@ -217,9 +235,15 @@ class Vocoder final : public PluginBase
     float toneLp_ = 0, toneFcCoef_ = 0.1f, toneLowGain_ = 1, toneHighGain_ = 1;
     float outSatPre_ = 1.15f, outSatInv_ = 0.8696f; // wet output-stage saturation (Drive adds above this floor)
 
-    // Built-in carrier voice: one oscillator through a four-pole Moog-style ladder low-pass, with a little
-    // always-on saturation at the ladder input (the differential pair) and a touch of analog pitch drift.
-    float phase_ = 0, voiceInc_ = 0;
+    // Built-in carrier voice: five oscillators (Note, Note2..Note5) summed into one four-pole Moog-style
+    // ladder low-pass (one shared filter, so a five-voice chord costs oscillators, not five filters), with a
+    // little always-on saturation at the ladder input and a touch of analog pitch drift. Voices 2..5 only run
+    // when their note differs from the base note (see voiceOn_[1..4]).
+    static constexpr uint32_t kVoices = 5;
+    float phase_[kVoices] = {};
+    float voiceInc_[kVoices] = {};
+    uint32_t voiceOn_[kVoices] = {1, 0, 0, 0, 0}; // per-voice sounding flags (1 = sounding)
+    uint32_t voiceCount_ = 1;                     // cached sounding count (voiceFrame's normaliser; control-rate)
     float voiceG_ = 0.1f, voiceK_ = 0.0f, voiceA4_ = 0.0f, voiceDenom_ = 1.0f, voiceInGain_ = 1.0f;
     float voiceS_[4] = {0, 0, 0, 0};
     float drift1C_ = 1.0f, drift1S_ = 0.0f, drift1DC_ = 1.0f, drift1DS_ = 0.0f;

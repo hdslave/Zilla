@@ -17,7 +17,7 @@ Moog's fast analyzer response; up to 1 s for singing tails); analog tolerance.
 
   A modulator and a carrier, each routable. The modulator opens sixteen bands and
   the carrier is filtered into the same bands and shaped by them. A built-in
-  monophonic carrier voice (one oscillator into a four-pole ladder low-pass filter, with
+  five-voice carrier synth (Note plus Note 2..5 into one four-pole ladder low-pass filter, with
   division-free input-stage saturation, analog pitch drift and its own brightness shelves,
   all oversampled 2x with a 16-tap windowed-sinc decimator) can supply the carrier when
   no other source is wired up.
@@ -84,7 +84,7 @@ ENCODERS (four pages of six)
 
 PRESETS
 
-  Classic 16, Shortwave 77, Deep Oracle, Whisper Line, Tape Choir, Arcade Robot,
+  Classic 16, Shortwave 77, Deep Oracle, Whisper Line, Tape Choir, Arcade Robot, Chorale 5,
   Track Carrier (In L / Aux L+R), Send Split (In L / In R).
 
 INSTALL
@@ -99,7 +99,7 @@ STATUS
   1 skipped: the notes group, which does not apply to an effect) and --unit on
   the ARM build under qemu-arm (34 passed, 0 failed, 0 warnings, 1 skipped). Not
   yet run on a physical SP-16 or in DriftOS, and not yet listened to by ear. The
-  instruction count is an emulated Cortex-A9 figure (58,289.7 average, 58,298 max
+  instruction count is an emulated Cortex-A9 figure (58,998.7 average, 59,007 max
   per 64-frame callback).
 
 MIT licence; notices in LICENSES.txt.
