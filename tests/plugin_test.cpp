@@ -963,6 +963,54 @@ void testFutureMode()
     const double rmsShifted = rmsOf(shifted, 11025, 44100);
     std::printf("   future: formant +5 st RMS %.4f, differs from unshifted\n", rmsShifted);
     check(rmsShifted > 0.005 && maxDiff(open, shifted) > 1e-3, "Future formant shift changes the sound");
+
+    // Expressiveness pass (rev 17): band separation and dynamics.
+    // (a) A 600 Hz modulator tone must put far more energy at 600 Hz than at 1800 Hz in Future (Q 3.0
+    //     bands reject neighbours; at the old Q 1.4 the ratio was only ~15x).
+    // (b) A quiet modulator must come out quiet: the subtractive gate preserves the envelope's own
+    //     level instead of normalising every band to unity.
+    // (c) DIRECT highs follow the sound: an 8 kHz modulator (unvoiced) gets far more 8-9.5 kHz output
+    //     than a 220 Hz voiced modulator at the same Sibilance.
+    {
+        auto toneRun = [&](double freq, double amp, double sib) {
+            Instance in;
+            in.set(30, 1);
+            in.set(29, 0.0);
+            in.set(10, sib);
+            in.set(22, 0.0);
+            in.set(15, 1.0);
+            in.set(16, 0.0);
+            in.activate();
+            Spec sc;
+            sc.frames = 44100;
+            sc.sig = [=](uint64_t n, int, int port) {
+                if (port != 0)
+                    return 0.0f;
+                const double t = static_cast<double>(n) / 44100.0;
+                return static_cast<float>(amp * std::sin(6.283185307179586 * freq * t));
+            };
+            const Run r = render(in, sc);
+            in.deactivate();
+            return r;
+        };
+        const Run t600 = toneRun(600.0, 0.3, 0.0);
+        const double at600 = goertzel(t600.l, 11025, 22050, 600.0);
+        const double at1800 = goertzel(t600.l, 11025, 22050, 1800.0);
+        std::printf("   future separation: 600 Hz %.3e vs 1800 Hz %.3e (%.1fx)\n", at600, at1800,
+                    at1800 > 0 ? at600 / at1800 : 0.0);
+        check(at600 > 100.0 * at1800, "Future bands separate neighbours (formant detail)");
+        const Run loud = toneRun(220.0, 0.3, 0.0);
+        const Run quiet = toneRun(220.0, 0.03, 0.0);
+        const double rmsLoud = rmsOf(loud, 11025, 44100), rmsQuiet = rmsOf(quiet, 11025, 44100);
+        std::printf("   future dynamics: loud RMS %.4f, quiet(-20dB) RMS %.4f\n", rmsLoud, rmsQuiet);
+        check(rmsQuiet < 0.25 * rmsLoud, "Future preserves envelope dynamics (no unity clamp)");
+         const Run hi8k = toneRun(8000.0, 0.3, 1.0);
+        const Run voiced = toneRun(220.0, 0.3, 1.0);
+        const double hiE = goertzel(hi8k.l, 11025, 22050, 8000.0) + goertzel(hi8k.l, 11025, 22050, 9500.0);
+        const double voE = goertzel(voiced.l, 11025, 22050, 8000.0) + goertzel(voiced.l, 11025, 22050, 9500.0);
+        std::printf("   future highs: 8kHz mod %.3e vs voiced mod %.3e\n", hiE, voE);
+        check(hiE > 4.0 * voE, "Future DIRECT highs follow unvoiced content, tucked under vowels");
+    }
     // Retro is untouched: with Mode 0 the same render must match the pre-Future behaviour measurably
     // (it must at least differ from Future, and its hiss discriminator still opens on unvoiced sounds).
     {

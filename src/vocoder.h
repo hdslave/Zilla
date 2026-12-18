@@ -131,7 +131,7 @@ class Vocoder final : public PluginBase
 
     static constexpr uint32_t kBands = 16;
     // Shared by the Retro and Future engines (vocoder.cpp / future.cpp).
-    static constexpr float kFutureMakeup = 2.6f; // Future wet gain (single-stage bank; calibrated to the test signal)
+    static constexpr float kFutureMakeup = 33.0f; // Future wet gain (single-stage bank; calibrated to the test signal)
     static constexpr uint32_t kLpfMask[4] = {0xFFFFFFFFu, 0u, 0u, 0u}; // lane 0 of group 0 is the band-0 low-pass
     static constexpr uint32_t kControlFrames = 16; // the control rate: envelopes, tuning and the bank coefficients
 
@@ -325,6 +325,7 @@ class Vocoder final : public PluginBase
     // perturbs the Retro path's code generation (+1,100 guest instructions measured for two unused arrays).
     alignas(16) float fGain_[kBands] {}; // Future synthesis gains (no polarity alternation, no tilt)
     alignas(16) float fGate_[kBands] {}; // Future per-band gate levels (thresholded envelopes)
+    float futHighsGain_ = 1.0f; // Future DIRECT-highs level, updated once per segment from the band-power ratio
 };
 
 } // namespace syl

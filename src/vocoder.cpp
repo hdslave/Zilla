@@ -1590,6 +1590,27 @@ void Vocoder::renderSpanFuture(uint32_t from, uint32_t to, const float* inL, con
         }
         const uint32_t n = std::min<uint32_t>(to - pos, tickCountdown_);
 
+        // Future highs level from the previous segment's band powers: the upper bands' share of the
+        // total decides how much DIRECT hiss sits over the sound (the same 0.30-0.45 window as the
+        // Retro discriminator, but the floor is 0.15, never shut - the digital continuous character).
+        // One segment of lag (0.36 ms) is inaudible and keeps this off the per-sample path.
+        {
+            float total = 0.0f, high = 0.0f;
+            for (uint32_t b = 0; b < kBands; ++b)
+            {
+                total += bands_.env[b];
+                if (b >= 11)
+                    high += bands_.env[b];
+            }
+            float target = (high / (total + 1e-9f) - 0.30f) * (1.0f / 0.15f);
+            target = target < 0.0f ? 0.0f : (target > 1.0f ? 1.0f : target);
+            target = target * target * (3.0f - 2.0f * target);
+            // Rate-correct one-pole (37-frame time constant, 0.35 per 16-frame segment): the update
+            // must not depend on how the host split the block into segments.
+            const float c = 1.0f - std::exp(-static_cast<float>(n) * 0.02696f);
+            futHighsGain_ += c * ((0.15f + 0.85f * target) - futHighsGain_);
+        }
+
         for (uint32_t k = 0; k < n; ++k)
         {
             const uint32_t i = pos + k;
@@ -1721,7 +1742,7 @@ void Vocoder::renderSpanFuture(uint32_t from, uint32_t to, const float* inL, con
             // The Bode 7702 manual gates the 5080..15000 Hz bypass in the presence of unvoiced "s" sounds in its
             // switched position; here the DIRECT channel follows the same Hiss/Buzz discriminator gate in Hiss
             // and Hiss+Buzz modes, so voiced vowels do not leak high-frequency modulator hiss.
-            sibBuf_[k] = sibLpT_ * sibS_.next() * hissGain;
+            sibBuf_[k] = sibLpT_ * sibS_.next() * hissGain * futHighsGain_;
 
             carBuf_[k] = car;
         }
