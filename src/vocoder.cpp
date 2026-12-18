@@ -291,15 +291,6 @@ inline float oscSample(int wave, float t, float dt)
     return (((t + t) - 1.0f) - polyBlep(t, dt)) * 0.72f; // saw
 }
 
-// Soft saturation for the Drive control, unity small-signal gain, so Drive adds warmth without a level jump.
-// At Drive 0 the signal passes through untouched.
-inline float applyDrive(float x, float d)
-{
-    if (d <= 0.0001f)
-        return x;
-    const float pre = 1.0f + 3.0f * d;
-    return softSat(x * pre) / pre;
-}
 } // namespace
 
 Vocoder::Vocoder(const clap_host_t* host) : PluginBase(host, kVocoderDef)
@@ -679,6 +670,12 @@ void Vocoder::controlTick()
     const float resV = resoT_.next();
     const float toneV = toneT_.next();
     const float pitch = pitchT_.next();
+    // Wet output-stage saturation coefficients at control rate (Drive 0 keeps the x1.35 always-on floor).
+    {
+        const float d = driveS_.next();
+        outSatPre_ = 1.15f + 3.0f * d;
+        outSatInv_ = 1.0f / outSatPre_;
+    }
 
     if (shift != lastShift_ || spread != lastSpread_ || sharp != lastSharp_ || tol != lastTol_)
     {
@@ -1198,7 +1195,14 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
                 wetHpS2_ = 2.0f * w2 - wetHpS2_;
                 wet = wet - hpK_ * w1 - w2;
             }
-            wet = applyDrive(wet, driveS_.next());
+            {
+                // Rational tanh for the wet stage, unity small-signal gain, evaluated with one reciprocal
+                // (the same curve family as softSat, without its long polynomial): z*(27+z^2)/(27+9z^2).
+                // The always-on floor pre-gain is 1.15, so normal peaks stay in the gently rounding region.
+                const float z = wet * outSatPre_;
+                const float z2 = z * z;
+                wet = z * (27.0f + z2) / (27.0f + 9.0f * z2) * outSatInv_;
+            }
             toneLp_ += toneFcCoef_ * (wet - toneLp_);
             wet = toneLowGain_ * toneLp_ + toneHighGain_ * (wet - toneLp_);
             wet *= gainS_.next();

@@ -77,7 +77,7 @@ ENCODERS (four pages of six)
   on unvoiced sounds (sibilants, breath) and opens the DIRECT highs; Buzz mode
   suppresses all hiss. Tone is a 700 Hz tilt
   of +-6 dB. Tolerance adds fixed per-band analog-style pitch and level scatter.
-  Drive is soft saturation with unity small-signal gain (off by default). The
+  Drive is soft saturation with unity small-signal gain on an always-on gentle output-stage floor (0% = the floor alone). The
   built-in voice is a saw, square or triangle through a 4-pole ladder low-pass
   (default note A1, 55 Hz, whose harmonics fill all sixteen channels; cutoff
   5.95 kHz, 18% resonance, 25 ms glide, -9 dB level), oversampled 2x for clean highs.
@@ -99,7 +99,7 @@ STATUS
   1 skipped: the notes group, which does not apply to an effect) and --unit on
   the ARM build under qemu-arm (34 passed, 0 failed, 0 warnings, 1 skipped). Not
   yet run on a physical SP-16 or in DriftOS, and not yet listened to by ear. The
-  instruction count is an emulated Cortex-A9 figure (58,019.7 average, 58,028 max
+  instruction count is an emulated Cortex-A9 figure (58,289.7 average, 58,298 max
   per 64-frame callback).
 
 MIT licence; notices in LICENSES.txt.

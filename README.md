@@ -160,7 +160,7 @@ Twenty-four parameters on four encoder pages. All parameters are automatable; ch
 | # | Parameter | Range | Default | What it does |
 | --- | --- | --- | --- | --- |
 | 18 | Level | −24 .. +12 dB | −9 dB | Built-in voice level into the vocoder |
-| 19 | Drive | 0 .. 100 % | 0 % | Soft saturation on the wet signal (unity small-signal gain; up to 4× pre-gain into the curve). Off by default: cleaner and smoother |
+| 19 | Drive | 0 .. 100 % | 0 % | Soft saturation on the wet signal (unity small-signal gain; always-on ×1.15 output-stage floor, Drive adds up to ×4.15 pre-gain on top) |
 | 20 | Tone | −6 .. +6 dB (tilt) | 0 dB | Output tilt around 700 Hz: negative darker, positive brighter |
 | 21 | Gain | −24 .. +12 dB | 0 dB | Wet output gain (before Mix) |
 | 22 | Tolerance | 0 .. 100 % | 12 % | Analog component tolerance: fixed per-band pitch scatter up to ±1.8 st and level scatter up to ±1.5 dB |
@@ -268,7 +268,7 @@ Eight bundled factory presets (load keys are permanent):
   Hann-windowed so strong-tone leakage cannot mask it.
 - **Analog tolerance**: `Tolerance` adds fixed, identical-every-time pitch and gain scatter to each band, like the
   trimmer and capacitor tolerances of an analog bank; it thickens the sound without changing on every note.
-- **Clean by default**: `Drive` (the same division-free soft saturation, unity small-signal gain) defaults to 0;
+- **Clean by default**: `Drive` defaults to 0, which still runs the wet signal through the always-on ×1.15 output-stage saturation floor (a gentle analog rounding);
   the pink-noise carrier is gated only during unvoiced sounds, so it adds no constant hiss.
 
 ## Efficiency
@@ -302,11 +302,12 @@ multiply-add (VFPv4 is not legal). A 64-frame callback at 44.1 kHz is 1.45 ms.
   `CLAP_PROCESS_SLEEP`; the built-in oscillator phase is frozen with the rest, so a wake is bit-identical to a host
   that kept calling process (checked against the conformance kit's sleep modes).
 - **Measured**: with the default `Classic 16` patch and the conformance kit's test signal, after warm-up, a 64-frame
-  `process` call costs **58,019.7 guest instructions average, 58,028 max** (GCC 11.4, `qemu-arm -cpu cortex-a9`,
-  AArch32 NEON path; 57,110.7 in revision 9, 59,407.8 in revision 8, 59,600.6 in revision 7, 61,041.3 in
+  `process` call costs **58,289.7 guest instructions average, 58,298 max** (GCC 11.4, `qemu-arm -cpu cortex-a9`,
+  AArch32 NEON path; 58,019.7 in revision 12, 57,575.7 in revisions 10 and 11, 57,110.7 in revision 9, 59,407.8 in revision 8, 59,600.6 in revision 7, 61,041.3 in
   revision 6, 61,272.5 in revision 5, 64,432.8 in revision 4, 47,291.5 with the 4-pole bank before the 2× voice
   and high-passes, 34,221 with the earlier 2-pole banks). The switched DIRECT gate, Hiss-mode synthesized hiss
-  and VCA-input Balance add about 0.8 % over revision 9; the `kv⁴` gain fold keeps the bank below revision 8.
+  and VCA-input Balance add about 0.8 % over revision 9; the wet output-stage saturation adds about 1.3 % over
+  revision 11, more than offset by the `kv⁴` gain fold keeping the bank below revision 8.
   The cost is per call regardless of block size. No allocation, locking or file access happens in
   `process`. Reproduce: build `build-unit` with the toolchain file, read the addresses of `bench_begin` / `bench_end`
   with `arm-linux-gnueabi-nm build-unit/syllable-bench`, and run
@@ -341,7 +342,7 @@ the same toolchain file and run it with `--unit` (as the sp16plugins guide descr
 
 ### What was run, and the results
 
-On this Mac (2026-12-17, revision 12), with `sp16plugins` at `7e9603d` and `sp16plugins-check 0.2.0`:
+On this Mac (2026-12-17, revision 13), with `sp16plugins` at `7e9603d` and `sp16plugins-check 0.2.0`:
 
 - Desktop build (Apple clang, arm64): `sp16plugins-check -j 3 build/Syllable.clap` —
   **25 passed, 0 failed, 0 warnings, 1 skipped** (the skipped group is `notes`, which applies to instruments;
@@ -354,30 +355,30 @@ On this Mac (2026-12-17, revision 12), with `sp16plugins` at `7e9603d` and `sp16
 - Unit build under `qemu-arm -cpu cortex-a9`: `sp16plugins-check --unit` — **34 passed, 0 failed, 0 warnings,
   1 skipped**, including the binary checks above and the same bit-identical block and sleep results.
 - `syllable-plugin-test` (this repo's test host) passes on the desktop and, cross-built, under `qemu-arm` (ALL OK,
-  40 s): metadata and parameter text (including `NN% Buzz` / `Balanced` / `NN% Hiss`), state and presets,
+  42 s): metadata and parameter text (including `NN% Buzz` / `Balanced` / `NN% Hiss`), state and presets,
   block-size invariance, all six modulator and seven carrier routings differing pairwise, aux input driving the
   vocoder, note tracking (C3 vs D#3 on 130.8/155.6 Hz: 0.0000/0.0000 and 0.0001/0.0000), Attack (half-rise 15.0 ms
-  fast vs 42.4 ms slow), Release tails (1.0–1.2 s: short 0.0000, long 0.1167), Hold sustaining (0.1649), sleep/wake,
+  fast vs 42.4 ms slow), Release tails (1.0–1.2 s: short 0.0000, long 0.1138), Hold sustaining (0.1570), sleep/wake,
   screen dirty rectangles and both screen versions, formant tracking with 600/1800 Hz tones (600 Hz modulator:
-  600 Hz 2.83e-5 vs 1800 Hz 1.66e-9; 1800 Hz modulator: 1800 Hz 1.06e-5 vs 600 Hz 3.53e-9), coherent bank sweep
+  600 Hz 2.82e-5 vs 1800 Hz 1.72e-9; 1800 Hz modulator: 1800 Hz 1.05e-5 vs 600 Hz 3.51e-9), coherent bank sweep
   (same sine on modulator and carrier across all 16 band centres and 15 internal edges: bands 1..15 span
-  −2.3 .. +1.1 dB, range 3.4 dB; all 31 points −8.9 .. +1.1 dB, range 10.0 dB with the trimmed low-pass band),
-  sub-bass high-pass (30 Hz vs 80 Hz: 7.53e-4 vs 1.98e-2, −14.2 dB), saw aliasing (C6 note through band 13,
-  Hann-windowed: 3rd harmonic 8.54e-5, 2992.5 Hz alias 3.23e-10, −54.2 dB), Sibilance opening the 8–9.5 kHz DIRECT
-  path (off 9.04e-11, full 1.47e-6), Balance acting at the VCA inputs (8–9.5 kHz energy at Buzz 6.21e-23, at Hiss
-  5.90e-6; voiced carrier-band RMS at Buzz 0.292, at Hiss 0.062), Hiss/Buzz modes (200 Hz modulator:
-  Buzz 0.212, Hiss+Buzz 0.212, Hiss 0.000; 8 kHz modulator: 0.003 / 0.194 / 0.194), Hiss mode's synthesized
-  noise bands (white-noise modulator, Sibilance 0: RMS 0.1068), the Hiss/Buzz discriminator (upper-band energy
-  Hiss+Buzz/Buzz **2.33×** on talk with Sibilance 0; voiced 200 Hz modulator Hiss+Buzz/Buzz power ratio
+  −1.8 .. +0.8 dB, range 2.5 dB; all 31 points −7.7 .. +0.8 dB, range 8.5 dB with the trimmed low-pass band),
+  sub-bass high-pass (30 Hz vs 80 Hz: 7.51e-4 vs 1.89e-2, −14.0 dB), saw aliasing (C6 note through band 13,
+  Hann-windowed: 3rd harmonic 5.44e-5, 2992.5 Hz alias 2.03e-10, −54.3 dB), Sibilance opening the 8–9.5 kHz DIRECT
+  path (off 2.22e-10, full 1.45e-6), Balance acting at the VCA inputs (8–9.5 kHz energy at Buzz 6.21e-23, at Hiss
+  5.58e-6; voiced carrier-band RMS at Buzz 0.275, at Hiss 0.062), Hiss/Buzz modes (200 Hz modulator:
+  Buzz 0.205, Hiss+Buzz 0.205, Hiss 0.000; 8 kHz modulator: 0.003 / 0.190 / 0.190), Hiss mode's synthesized
+  noise bands (white-noise modulator, Sibilance 0: RMS 0.1055), the Hiss/Buzz discriminator (upper-band energy
+  Hiss+Buzz/Buzz **2.35×** on talk with Sibilance 0; voiced 200 Hz modulator Hiss+Buzz/Buzz power ratio
   **1.0000**), envelope-tracking correlation 0.93 on the synthetic talk signal, and the band balances below.
   (The voice note tracking, tone-follow, coherent sweep and aliasing tests select Buzz mode so the
   discriminator's noise carrier cannot replace their test carrier; the aliasing test's Wave parameter was also
   corrected from id 11, which is Sib freq, to id 12.)
-- Levels with the kit's test signal at default settings: RMS 0.171, peak 0.713. Synthetic talk through
-  the default patch (voice carrier, A1 saw): RMS 0.064, peak 0.485; the `Classic 16` preset adds +3 dB wet
-  gain (RMS 0.093, peak 0.659). Per-band balances (Welch PSD, dB relative to the
+- Levels with the kit's test signal at default settings: RMS 0.164, peak 0.597. Synthetic talk through
+  the default patch (voice carrier, A1 saw): RMS 0.063, peak 0.445; the `Classic 16` preset adds +3 dB wet
+  gain (RMS 0.091, peak 0.608). Per-band balances (Welch PSD, dB relative to the
   16-band mean, bands: 50–159 Hz, then fifteen four-semitone bands from 159 to 5080 Hz):
-  - talk + default voice: `+8.3 -0.0 +2.6 +1.2 +2.1 +1.8 -0.1 -1.7 -7.3 -11.0 -14.9 -17.9 -20.3 -21.5 -21.4 -23.4`
+  - talk + default voice: `+8.3 -0.0 +2.6 +1.2 +2.1 +1.7 -0.1 -1.7 -7.4 -11.0 -14.9 -17.9 -20.3 -21.5 -21.4 -23.4`
   - talk + white-noise carrier: `-1.0 -5.8 +1.7 +2.7 +3.0 +5.1 +4.1 +2.5 -2.8 -4.8 -7.2 -6.9 -7.5 -7.3 -5.7 -7.3`
   - white noise modulator + white-noise carrier: `-6.8 -7.4 -4.7 -5.0 -4.9 -3.7 -2.7 -1.6 -2.4 -0.5 +1.2 +1.9 +2.7 +3.5 +4.0 +3.1` (the synthesized pink-noise hiss replaces the white-noise carrier on unvoiced syllables; the shot-noise tilt of a constant-Q bank remains on voiced ones)
   - the narrow talk-signal spectrum itself (no vocoder): `+9.3 -18.1 +4.5 -9.1 +1.5 +1.5 -0.6 -2.1 -10.7 -11.5 -17.9 -19.0 -23.0 -24.5 -26.8 -27.9`

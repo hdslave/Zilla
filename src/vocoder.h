@@ -215,6 +215,7 @@ class Vocoder final : public PluginBase
     float sib1S1_ = 0, sib1S2_ = 0, sib2S1_ = 0, sib2S2_ = 0;
     float sibLpCoef_ = 0.2f, sibLpT_ = 0; // 15 kHz one-pole low-pass: the Moog DIRECT channel spans 5080..15000 Hz
     float toneLp_ = 0, toneFcCoef_ = 0.1f, toneLowGain_ = 1, toneHighGain_ = 1;
+    float outSatPre_ = 1.15f, outSatInv_ = 0.8696f; // wet output-stage saturation (Drive adds above this floor)
 
     // Built-in carrier voice: one oscillator through a four-pole Moog-style ladder low-pass, with a little
     // always-on saturation at the ladder input (the differential pair) and a touch of analog pitch drift.
