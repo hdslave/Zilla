@@ -244,9 +244,9 @@ void Vocoder::renderSpanRobo(uint32_t from, uint32_t to, const float* inL, const
             }
             toneLp_ += toneFcCoef_ * (wet - toneLp_);
             wet = toneLowGain_ * toneLp_ + toneHighGain_ * (wet - toneLp_);
-            wet *= gainS_.next();
+            wet *= gainS_.fast();
             const float dryL = inL[i], dryR = inR[i];
-            const float mix = mixS_.next();
+            const float mix = mixS_.fast();
             const float yL = dryL + mix * (wet - dryL);
             const float yR = dryR + mix * (wet - dryR);
             if (outR)

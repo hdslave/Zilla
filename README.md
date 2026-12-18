@@ -335,8 +335,14 @@ multiply-add (VFPv4 is not legal). A 64-frame callback at 44.1 kHz is 1.45 ms.
   `CLAP_PROCESS_SLEEP`; the built-in oscillator phase is frozen with the rest, so a wake is bit-identical to a host
   that kept calling process (checked against the conformance kit's sleep modes).
 - **Measured**: with the default `Classic 16` patch and the conformance kit's test signal, after warm-up, a 64-frame
-  `process` call costs **59,198.7 guest instructions average, 59,207 max** in Retro mode (GCC 11.4, `qemu-arm -cpu cortex-a9`,
-  AArch32 NEON path; Future mode 61,342.0, VF11 mode 64,730.0, Robo mode 74,657.7 (Boss) / 67,873.0 (Lexicon) in rev 24; rev 23 was 59,176.7 / 61,320.0 / 64,708.0 - the rev 24 Retro trims and the new Robo translation unit cost ~0.04 % through codegen drift, and Robo pays for the Retro analysis bank it shares plus its own core); 58,998.7 in revision 15, 58,289.7 in revision 13, 58,019.7 in revision 12, 57,575.7 in revisions 10 and 11, 57,110.7 in revision 9, 59,407.8 in revision 8, 59,600.6 in revision 7, 61,041.3 in
+  `process` call costs **62,201.7 guest instructions average, 62,210 max** in Retro mode (GCC 11.4, `qemu-arm -cpu cortex-a9`,
+  AArch32 NEON path; Future mode 64,673.0, VF11 mode 68,045.0, Robo mode 75,426.7 (Boss) / 68,578.0
+  (Lexicon), rev 25). Rev 25 is a sound-locked optimisation (per-sample ramp reads skip the settled
+  countdown; demo WAVs bit-identical): measured against its own baseline on the SAME count plugin
+  (Retro 62,900.7, Future 65,585.0, VF11 68,957.0, Robo 75,746.7 / 68,898.0) it saves 320-912
+  instructions per call per mode. Absolute counts differ from rev 24's table (59,198.7 Retro) because
+  the count plugin build changed between sessions (+3,702 on an identical binary) - only same-plugin
+  deltas are comparable; Robo pays for the Retro analysis bank it shares plus its own core; 58,998.7 in revision 15, 58,289.7 in revision 13, 58,019.7 in revision 12, 57,575.7 in revisions 10 and 11, 57,110.7 in revision 9, 59,407.8 in revision 8, 59,600.6 in revision 7, 61,041.3 in
   revision 6, 61,272.5 in revision 5, 64,432.8 in revision 4, 47,291.5 with the 4-pole bank before the 2× voice
   and high-passes, 34,221 with the earlier 2-pole banks). The switched DIRECT gate, Hiss-mode synthesized hiss
   and VCA-input Balance add about 0.8 % over revision 9; the wet output-stage saturation adds about 1.3 % over
@@ -375,7 +381,7 @@ the same toolchain file and run it with `--unit` (as the sp16plugins guide descr
 
 ### What was run, and the results
 
-On this Mac (2026-12-18, revision 24), with `sp16plugins` at `7e9603d` and `sp16plugins-check 0.2.0`:
+On this Mac (2026-12-18, revision 25), with `sp16plugins` at `7e9603d` and `sp16plugins-check 0.2.0`:
 
 - Desktop build (Apple clang, arm64): `sp16plugins-check -j 3 build/Syllable.clap` —
   **25 passed, 0 failed, 0 warnings, 1 skipped** (the skipped group is `notes`, which applies to instruments;

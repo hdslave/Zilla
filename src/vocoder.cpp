@@ -1291,7 +1291,7 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
                         acc += decTaps_[j] * decZ_[j];
                 #endif
                     
-                voice = acc * vlevelS_.next();
+                voice = acc * vlevelS_.fast();
             }
             float car;
             if (! fading)
@@ -1307,7 +1307,7 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
             // Moog Hiss/Buzz Balance: in Hiss+Buzz mode it sets the relative gain of the external carrier
             // ("buzz", 1 - 0.65 b) and of the internal pink-noise carrier plus DIRECT highs ("hiss", 1 + b)
             // entering the synthesis VCAs, rather than merely tilting the finished output.
-            const float bal = balS_.next();
+            const float bal = balS_.fast();
             const bool mixMode = hissMode_ == 1;
             const bool hissOnly = hissMode_ == 2;
             const float buzzGain = mixMode ? 1.0f - 0.65f * bal : 1.0f;
@@ -1338,7 +1338,7 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
             // The Bode 7702 manual gates the 5080..15000 Hz bypass in the presence of unvoiced "s" sounds in its
             // switched position; here the DIRECT channel follows the same Hiss/Buzz discriminator gate in Hiss
             // and Hiss+Buzz modes, so voiced vowels do not leak high-frequency modulator hiss.
-            sibBuf_[k] = sibLpT_ * sibS_.next() * hissGate_ * hissGain;
+            sibBuf_[k] = sibLpT_ * sibS_.fast() * hissGate_ * hissGain;
 
             carBuf_[k] = car;
         }
@@ -1382,9 +1382,9 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
             }
             toneLp_ += toneFcCoef_ * (wet - toneLp_);
             wet = toneLowGain_ * toneLp_ + toneHighGain_ * (wet - toneLp_);
-            wet *= gainS_.next();
+            wet *= gainS_.fast();
             const float dryL = inL[i], dryR = inR[i]; // read before writing: the buffers may be shared
-            const float mix = mixS_.next();
+            const float mix = mixS_.fast();
             const float yL = dryL + mix * (wet - dryL);
             const float yR = dryR + mix * (wet - dryR);
             if (outR)
@@ -1525,7 +1525,7 @@ void Vocoder::renderSpanPoly(uint32_t from, uint32_t to, const float* inL, const
                 #endif
                     
                 
-                voice = acc * vlevelS_.next();
+                voice = acc * vlevelS_.fast();
             }
             float car;
             if (! fading)
@@ -1541,7 +1541,7 @@ void Vocoder::renderSpanPoly(uint32_t from, uint32_t to, const float* inL, const
             // Moog Hiss/Buzz Balance: in Hiss+Buzz mode it sets the relative gain of the external carrier
             // ("buzz", 1 - 0.65 b) and of the internal pink-noise carrier plus DIRECT highs ("hiss", 1 + b)
             // entering the synthesis VCAs, rather than merely tilting the finished output.
-            const float bal = balS_.next();
+            const float bal = balS_.fast();
             const bool mixMode = hissMode_ == 1;
             const bool hissOnly = hissMode_ == 2;
             const float buzzGain = mixMode ? 1.0f - 0.65f * bal : 1.0f;
@@ -1572,7 +1572,7 @@ void Vocoder::renderSpanPoly(uint32_t from, uint32_t to, const float* inL, const
             // The Bode 7702 manual gates the 5080..15000 Hz bypass in the presence of unvoiced "s" sounds in its
             // switched position; here the DIRECT channel follows the same Hiss/Buzz discriminator gate in Hiss
             // and Hiss+Buzz modes, so voiced vowels do not leak high-frequency modulator hiss.
-            sibBuf_[k] = sibLpT_ * sibS_.next() * hissGate_ * hissGain;
+            sibBuf_[k] = sibLpT_ * sibS_.fast() * hissGate_ * hissGain;
 
             carBuf_[k] = car;
         }
@@ -1616,9 +1616,9 @@ void Vocoder::renderSpanPoly(uint32_t from, uint32_t to, const float* inL, const
             }
             toneLp_ += toneFcCoef_ * (wet - toneLp_);
             wet = toneLowGain_ * toneLp_ + toneHighGain_ * (wet - toneLp_);
-            wet *= gainS_.next();
+            wet *= gainS_.fast();
             const float dryL = inL[i], dryR = inR[i]; // read before writing: the buffers may be shared
-            const float mix = mixS_.next();
+            const float mix = mixS_.fast();
             const float yL = dryL + mix * (wet - dryL);
             const float yR = dryR + mix * (wet - dryR);
             if (outR)
@@ -1771,7 +1771,7 @@ void Vocoder::renderSpanFuture(uint32_t from, uint32_t to, const float* inL, con
                 #endif
                     
                 
-                voice = acc * vlevelS_.next();
+                voice = acc * vlevelS_.fast();
             }
             float car;
             if (! fading)
@@ -1787,7 +1787,7 @@ void Vocoder::renderSpanFuture(uint32_t from, uint32_t to, const float* inL, con
             // Moog Hiss/Buzz Balance: in Hiss+Buzz mode it sets the relative gain of the external carrier
             // ("buzz", 1 - 0.65 b) and of the internal pink-noise carrier plus DIRECT highs ("hiss", 1 + b)
             // entering the synthesis VCAs, rather than merely tilting the finished output.
-            const float bal = balS_.next();
+            const float bal = balS_.fast();
             const bool mixMode = hissMode_ == 1;
             const float buzzGain = mixMode ? 1.0f - 0.65f * bal : 1.0f;
             const float hissGain = mixMode ? 1.0f + bal : 1.0f;
@@ -1814,7 +1814,7 @@ void Vocoder::renderSpanFuture(uint32_t from, uint32_t to, const float* inL, con
             // The Bode 7702 manual gates the 5080..15000 Hz bypass in the presence of unvoiced "s" sounds in its
             // switched position; here the DIRECT channel follows the same Hiss/Buzz discriminator gate in Hiss
             // and Hiss+Buzz modes, so voiced vowels do not leak high-frequency modulator hiss.
-            sibBuf_[k] = sibLpT_ * sibS_.next() * hissGain * futHighsGain_ *
+            sibBuf_[k] = sibLpT_ * sibS_.fast() * hissGain * futHighsGain_ *
                          (engineMode_ == 2 ? (1.0f - 0.8f * vf11Unvoiced_) : 1.0f);
 
             carBuf_[k] = car;
@@ -1856,9 +1856,9 @@ void Vocoder::renderSpanFuture(uint32_t from, uint32_t to, const float* inL, con
             }
             toneLp_ += toneFcCoef_ * (wet - toneLp_);
             wet = toneLowGain_ * toneLp_ + toneHighGain_ * (wet - toneLp_);
-            wet *= gainS_.next();
+            wet *= gainS_.fast();
             const float dryL = inL[i], dryR = inR[i]; // read before writing: the buffers may be shared
-            const float mix = mixS_.next();
+            const float mix = mixS_.fast();
             const float yL = dryL + mix * (wet - dryL);
             const float yR = dryR + mix * (wet - dryR);
             if (outR)
