@@ -1876,16 +1876,21 @@ void Vocoder::renderSpanFuture(uint32_t from, uint32_t to, const float* inL, con
 
 clap_process_status Vocoder::onProcess(const clap_process_t* p)
 {
-    if (p->audio_inputs_count < 1 || p->audio_outputs_count < 1 || ! p->audio_inputs[0].data32 ||
-        ! p->audio_outputs[0].data32 || p->audio_inputs[0].channel_count < 1 || p->audio_outputs[0].channel_count < 1)
+    if (p->audio_inputs_count < 1 || p->audio_outputs_count < 1 || !p->audio_inputs[0].data32 ||
+        !p->audio_outputs[0].data32 || p->audio_inputs[0].channel_count < 1 || p->audio_outputs[0].channel_count < 1 ||
+        !p->audio_inputs[0].data32[0] || !p->audio_outputs[0].data32[0] ||
+        (p->audio_outputs[0].channel_count > 1 && !p->audio_outputs[0].data32[1]) ||
+        (p->audio_inputs_count > 1 && p->audio_inputs[1].channel_count > 1 && p->audio_inputs[1].data32 &&
+         !p->audio_inputs[1].data32[1]))
         return CLAP_PROCESS_ERROR;
     const auto& in = p->audio_inputs[0];
     const auto& out = p->audio_outputs[0];
     const uint32_t frames = p->frames_count;
     if (frames == 0)
         return CLAP_PROCESS_CONTINUE;
-    if (frames > kMaxFrames)
-        return CLAP_PROCESS_ERROR;
+    // No frames cap: renderSpan chunks into control-rate segments itself, so a host running 128-frame
+    // blocks (hdslaveOS) renders correctly instead of erroring every block. Samples for <=64-frame blocks
+    // are bit-identical to the capped path.
 
     const float* inL = in.data32[0];
     const float* inR = in.channel_count > 1 ? in.data32[1] : inL;

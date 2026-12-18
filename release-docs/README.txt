@@ -1,4 +1,4 @@
-hdslave Syllable 0.1.0
+hdslave Syllable 0.1.1
 ======================
 
 A vintage-style 16-channel vocoder effect for the SP-16 (CLAP id com.hdslave.syllable),

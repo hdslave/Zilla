@@ -1,4 +1,4 @@
-# hdslave Syllable 0.1.0
+# hdslave Syllable 0.1.1
 
 A vintage-style vocoder effect for the Pioneer DJ TORAIZ SP-16, built to
 [sp16plugins](https://github.com/hdslave/sp16plugins) SPEC 0.2. The CLAP id is `com.hdslave.syllable` and the file
