@@ -1195,8 +1195,9 @@ void testFormants()
     std::printf("   sibilance at 8-9.5 kHz: off %.2e, full %.2e\n", sib[0], sib[1]);
     check(sib[1] > 4.0 * sib[0], "Sibilance adds the direct high channel");
 
-    // Balance: -1 = Buzz (lows), +1 = Hiss (highs). White-noise modulator, Sibilance 1, default voice carrier.
-    double balRatio[2] = {0, 0};
+    // Balance: -1 = Buzz (external carrier), +1 = Hiss (pink-noise carrier + DIRECT highs), applied to the
+    // VCA inputs (Moog's Balance mixes carrier and noise into the synthesizer VCAs).
+    double balHigh[2] = {0, 0}, balVoiced[2] = {0, 0};
     for (int pass = 0; pass < 2; ++pass)
     {
         Instance in;
@@ -1211,12 +1212,29 @@ void testFormants()
         };
         const Run r = render(in, sc);
         in.deactivate();
-        const double low = goertzel(r.l, 17640, 17640, 224.0) + goertzel(r.l, 17640, 17640, 283.0);
-        const double high = goertzel(r.l, 17640, 17640, 8000.0) + goertzel(r.l, 17640, 17640, 9500.0);
-        balRatio[pass] = high / std::max(1e-30, low);
+        balHigh[pass] = goertzel(r.l, 17640, 17640, 8000.0) + goertzel(r.l, 17640, 17640, 9500.0);
     }
-    std::printf("   Balance: high/low power at Buzz %.2e, at Hiss %.2e\n", balRatio[0], balRatio[1]);
-    check(balRatio[1] > 4.0 * balRatio[0], "Balance tilts the output from Buzz towards Hiss");
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        Instance in;
+        in.set(24, pass == 0 ? -1.0 : 1.0);
+        in.set(10, 0.0); // direct highs off: only the voiced carrier bands differ
+        in.set(22, 0.0);
+        in.activate();
+        Spec sc;
+        sc.frames = 44100;
+        sc.sig = [&](uint64_t n, int, int port) {
+            const double t = static_cast<double>(n) / 44100.0;
+            return port == 0 ? static_cast<float>(0.25 * std::sin(6.283185307179586 * 200.0 * t)) : 0.0f;
+        };
+        const Run r = render(in, sc);
+        in.deactivate();
+        balVoiced[pass] = rmsOf(r, 11025, 44100);
+    }
+    std::printf("   Balance: 8-9.5 kHz at Buzz %.2e, at Hiss %.2e; voiced bands RMS at Buzz %.3f, at Hiss %.3f\n",
+                balHigh[0], balHigh[1], balVoiced[0], balVoiced[1]);
+    check(balHigh[1] > 4.0 * balHigh[0], "Balance raises the hiss side (noise carrier and DIRECT highs)");
+    check(balVoiced[0] > 1.5 * balVoiced[1], "Balance lowers the buzz side (external carrier bands)");
 
     // Hiss/Buzz mode (the Moog front-panel switch): a 200 Hz modulator is Buzz only, an 8 kHz modulator is Hiss only.
     double modeLow[3] = {0, 0, 0}, modeHigh[3] = {0, 0, 0};
@@ -1248,6 +1266,33 @@ void testFormants()
     check(modeHigh[2] > 0.01, "Hiss mode passes an 8 kHz modulator");
     check(modeHigh[2] > 2.0 * modeHigh[0], "the direct channel gives Hiss mode its highs beyond Buzz");
     check(modeLow[1] > 0.95 * modeLow[0] && modeLow[1] < 1.1 * modeLow[0], "Hiss+Buzz keeps the voiced bands");
+
+    // Hiss mode carries synthesized hiss (the gated pink-noise bands) as well as the DIRECT highs: with a
+    // white-noise modulator and Sibilance 0, Hiss mode still outputs the synthesized noise bands.
+    {
+        auto noise = [](uint64_t n, int ch) {
+            uint64_t x = n * 0x9E3779B97F4A7C15ull + static_cast<uint64_t>(ch + 9) * 0xBF58476D1CE4E5B9ull + 777;
+            x ^= x >> 31;
+            x *= 0x94D049BB133111EBull;
+            x ^= x >> 29;
+            return static_cast<float>((static_cast<double>(x >> 11) / 9007199254740992.0) * 2 - 1);
+        };
+        Instance in;
+        in.set(23, 2);   // Hiss only
+        in.set(10, 0.0); // direct highs off: only synthesized hiss remains
+        in.set(22, 0.0);
+        in.activate();
+        Spec sc;
+        sc.frames = 44100;
+        sc.sig = [&](uint64_t n, int ch, int port) {
+            return port == 0 ? static_cast<float>(0.25 * noise(n, ch)) : 0.0f;
+        };
+        const Run r = render(in, sc);
+        in.deactivate();
+        const double synth = rmsOf(r, 11025, 44100);
+        std::printf("   Hiss mode synthesized hiss (white-noise mod, Sibilance 0): RMS %.4f\n", synth);
+        check(synth > 0.01, "Hiss mode includes the synthesized pink-noise bands");
+    }
 
     // Hiss/Buzz discriminator (Bode 7702 voice-activated switching): voiced sounds keep the external carrier;
     // unvoiced talk syllables open the pink-noise carrier gate in Hiss+Buzz mode, adding upper-band energy

@@ -204,6 +204,7 @@ class Vocoder final : public PluginBase
     // sixteen decide voiced "buzz" (external carrier) vs unvoiced "hiss" (pink noise), which replaces the
     // carrier input of the synthesis VCAs in Hiss+Buzz mode.
     float hissGate_ = 0.0f, hissAttCoef_ = 0.005f, hissRelCoef_ = 0.001f;
+    float sibEnvCtrl_ = 0.0f; // control-rate envelope of the DIRECT highs, used by the discriminator
     float pinkB0_ = 0.0f, pinkB1_ = 0.0f, pinkB2_ = 0.0f;
     uint32_t noiseState_ = 0x9E3779B9u;
     uint32_t hissTick_ = 0; // counts control ticks; the discriminator gate updates every 4th tick
@@ -274,6 +275,7 @@ class Vocoder final : public PluginBase
     // Segment scratch (a control segment is at most 16 frames).
     static constexpr uint32_t kSeg = 16;
     alignas(32) float modBuf_[kSeg] {}, carBuf_[kSeg] {}, wetBuf_[kSeg] {}, sibBuf_[kSeg] {};
+    alignas(32) float hissGainBuf_[kSeg] {}; // per-sample Hiss gain for the pink-noise carrier (Balance ramp)
     alignas(32) float envScratch_[kSeg][kBands] {};
 
     uint32_t tickCountdown_ = 0;

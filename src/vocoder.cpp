@@ -431,6 +431,7 @@ void Vocoder::clearFilters()
     sibLpT_ = 0.0f;
     toneLp_ = 0.0f;
     hissGate_ = 0.0f;
+    sibEnvCtrl_ = 0.0f;
     pinkB0_ = pinkB1_ = pinkB2_ = 0.0f;
 }
 
@@ -969,17 +970,21 @@ __attribute__((noinline))
 #endif
 void Vocoder::updateHissGate()
 {
-    if (hissMode_ != 1)
+    if (hissMode_ == 0)
     {
         hissGate_ = 0.0f;
         return;
     }
-    // The analyzer's upper bands (11..15, 1.8..5.08 kHz) against all sixteen: a voiced vowel carries most of
-    // its envelope in the low and mid bands, an unvoiced sibilant or breath in the upper bands.
+    // The analyzer's upper bands (11..15, 1.8..5.08 kHz) against all sixteen, plus a control-rate envelope of
+    // the DIRECT channel's own 5.08..15 kHz output (so content above 5.08 kHz, which the bank only sees through
+    // its top-band skirts, also opens the gate): a voiced vowel carries most of its envelope in the low and mid
+    // bands, an unvoiced sibilant or breath in the upper bands.
+    sibEnvCtrl_ += 0.35f * (std::fabs(sibLpT_) - sibEnvCtrl_);
     float total = 0.0f;
     for (uint32_t i = 0; i < kBands; ++i)
         total += bands_.sm2[i];
-    const float high = bands_.sm2[11] + bands_.sm2[12] + bands_.sm2[13] + bands_.sm2[14] + bands_.sm2[15];
+    const float high = bands_.sm2[11] + bands_.sm2[12] + bands_.sm2[13] + bands_.sm2[14] + bands_.sm2[15] + sibEnvCtrl_;
+    total += sibEnvCtrl_;
     const float ratio = high / (total + 1e-9f);
     float target = (ratio - 0.30f) * (1.0f / 0.15f);
     target = std::min(std::max(target, 0.0f), 1.0f);
@@ -1011,7 +1016,7 @@ void Vocoder::addHissNoise(float* carBuf, uint32_t n)
         pinkB1_ = 0.96300f * pinkB1_ + 0.2965164f * white;
         pinkB2_ = 0.57000f * pinkB2_ + 1.0526913f * white;
         const float pink = (pinkB0_ + pinkB1_ + pinkB2_ + 0.1848f * white) * 0.35f;
-        carBuf[k] = carBuf[k] * open + pink * gate;
+        carBuf[k] = carBuf[k] * open + pink * gate * hissGainBuf_[k];
     }
 }
 
@@ -1124,6 +1129,21 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
                 car = pv + f * (cv - pv);
             }
             modBuf_[k] = mod;
+            // Moog Hiss/Buzz Balance: in Hiss+Buzz mode it sets the relative gain of the external carrier
+            // ("buzz", 1 - 0.65 b) and of the internal pink-noise carrier plus DIRECT highs ("hiss", 1 + b)
+            // entering the synthesis VCAs, rather than merely tilting the finished output.
+            const float bal = balS_.next();
+            const bool mixMode = hissMode_ == 1;
+            const bool hissOnly = hissMode_ == 2;
+            const float buzzGain = mixMode ? 1.0f - 0.65f * bal : 1.0f;
+            const float hissGain = mixMode ? 1.0f + bal : 1.0f;
+            hissGainBuf_[k] = hissGain;
+            // Hiss mode suppresses all buzz: the external carrier is zeroed, leaving only the gated pink-noise
+            // carrier's synthesized hiss through the bands plus the gated DIRECT highs.
+            if (hissOnly)
+                car = 0.0f;
+            else
+                car *= buzzGain;
 
             // The Moog vocoder's DIRECT high channel: the program above the split (default 5.08 kHz) added to the
             // output, two cascaded Butterworth high-passes (24 dB/oct) so only the sibilant region gets through.
@@ -1140,7 +1160,10 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
             sib2S2_ = 2.0f * g2 - sib2S2_;
             const float hp2 = hp1 - sib2K_ * g1 - g2;
             sibLpT_ += sibLpCoef_ * (hp2 - sibLpT_); // 15 kHz roof: Moog's 5080..15000 Hz DIRECT channel
-            sibBuf_[k] = sibLpT_ * sibS_.next();
+            // The Bode 7702 manual gates the 5080..15000 Hz bypass in the presence of unvoiced "s" sounds in its
+            // switched position; here the DIRECT channel follows the same Hiss/Buzz discriminator gate in Hiss
+            // and Hiss+Buzz modes, so voiced vowels do not leak high-frequency modulator hiss.
+            sibBuf_[k] = sibLpT_ * sibS_.next() * hissGate_ * hissGain;
 
             carBuf_[k] = car;
         }
@@ -1149,7 +1172,7 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
         // with the Bode 7702's internal pink noise. The noise loop lives in its own function so its code does
         // not disturb the register allocation of renderSpan's main loop; when the gate is closed it is one
         // branch per segment.
-        if (hissGate_ > 0.0f)
+        if (hissMode_ != 0 && hissGate_ > 0.0f)
             addHissNoise(carBuf_, n);
         else
             pinkB0_ = pinkB1_ = pinkB2_ = 0.0f;
@@ -1159,16 +1182,13 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
         for (uint32_t k = 0; k < n; ++k)
         {
             const uint32_t i = pos + k;
-            // HISS/BUZZ mode and BALANCE: Buzz keeps the 16 vocoded bands, Hiss adds the DIRECT high channel,
-            // Hiss alone sends only the channel; Balance (0 = the Moog's balanced position) tilts between them.
-            const float bal = balS_.next();
+            // HISS/BUZZ mode: Buzz keeps the 16 vocoded bands, Hiss adds the DIRECT high channel, Hiss alone
+            // sends only the channel. Balance was already applied to the carrier/noise/direct inputs above.
             float wet;
             if (hissMode_ == 0)
                 wet = wetBuf_[k];
-            else if (hissMode_ == 2)
-                wet = sibBuf_[k];
             else
-                wet = wetBuf_[k] * (1.0f - 0.65f * bal) + sibBuf_[k] * (1.0f + bal);
+                wet = wetBuf_[k] + sibBuf_[k]; // Hiss+Buzz, and Hiss: synthesized noise bands + DIRECT highs
             // 45 Hz rumble high-pass on the wet path (Moog's 50 Hz bottom).
             {
                 const float w3 = wet - wetHpS2_;

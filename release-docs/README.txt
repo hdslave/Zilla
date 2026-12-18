@@ -8,9 +8,10 @@ four-semitone (major-third) bands from 159 Hz to 5080 Hz, each a pair of stagger
 2-pole band-pass stages at the Bode/Moog stage Q of 7.8; synthesis filters that exactly
 correspond to the analysis filters, with a VCA before each synthesis filter (the Bode 7702
 order) and alternating band polarity for a smooth sum; a Hiss/Buzz discriminator that
-replaces the carrier with internal pink noise on unvoiced sounds in Hiss+Buzz mode;
-45 Hz rumble high-passes on the modulator and wet output; a DIRECT high channel above 5080 Hz
-(4th-order Butterworth split, Sibilance, 5080..15000 Hz); the Hiss / Buzz selector and Balance; smooth envelope
+replaces the carrier with internal pink noise on unvoiced sounds and gates the DIRECT
+highs (the manual "switched" bypass); 45 Hz rumble high-passes on the modulator and wet
+output; a DIRECT high channel above 5080 Hz (4th-order Butterworth split, Sibilance,
+5080..15000 Hz); the Hiss / Buzz selector and Balance (acting on the VCA inputs); smooth envelope
 followers (two ripple-trimming poles) with a fast attack and 20 ms release default (the
 Moog's fast analyzer response; up to 1 s for singing tails); analog tolerance.
 
@@ -65,13 +66,16 @@ ENCODERS (four pages of six)
   four-semitone bands); 0% ends near 2.5 kHz, 100% near 10 kHz. Sharp scales the
   band-pass stage Q by x0.5..x2 about the Moog widths (50% = 1/3-octave bands,
   stage Q 7.8; the low channel stays the Moog low-pass). Sibilance is the level of the DIRECT high channel (the modulator
-  above Sib freq, 2..12 kHz, default 5.08 kHz, 15 kHz roof). Hiss/Buzz picks what
-  reaches the output: Buzz (16 vocoded bands only), Hiss+Buzz (both, default),
-  Hiss (direct highs only); Balance (-100% Buzz .. 0 Balanced .. +100% Hiss) tilts
-  between the bands and the direct highs in Hiss+Buzz mode. In Hiss+Buzz mode a
-  Hiss/Buzz discriminator (upper bands 1.8..5.08 kHz against all 16) replaces the
-  carrier input of the synthesis VCAs with internal pink noise on unvoiced sounds
-  (sibilants, breath); Buzz mode suppresses all hiss. Tone is a 700 Hz tilt
+  above Sib freq, 2..12 kHz, default 5.08 kHz, 15 kHz roof), gated by the Hiss/Buzz
+  discriminator (opens on unvoiced sibilants, shut on voiced vowels). Hiss/Buzz picks
+  what reaches the output: Buzz (16 vocoded bands only), Hiss+Buzz (both, default),
+  Hiss (synthesized pink-noise bands plus DIRECT highs, a whisper vocoder); Balance
+  (-100% Buzz .. 0 Balanced .. +100% Hiss) scales the external carrier and the
+  noise/direct signals entering the synthesis VCAs in Hiss+Buzz mode. A Hiss/Buzz
+  discriminator (upper bands 1.8..5.08 kHz plus the DIRECT-high envelope against all
+  16 bands) replaces the carrier input of the synthesis VCAs with internal pink noise
+  on unvoiced sounds (sibilants, breath) and opens the DIRECT highs; Buzz mode
+  suppresses all hiss. Tone is a 700 Hz tilt
   of +-6 dB. Tolerance adds fixed per-band analog-style pitch and level scatter.
   Drive is soft saturation with unity small-signal gain (off by default). The
   built-in voice is a saw, square or triangle through a 4-pole ladder low-pass
@@ -95,7 +99,7 @@ STATUS
   1 skipped: the notes group, which does not apply to an effect) and --unit on
   the ARM build under qemu-arm (34 passed, 0 failed, 0 warnings, 1 skipped). Not
   yet run on a physical SP-16 or in DriftOS, and not yet listened to by ear. The
-  instruction count is an emulated Cortex-A9 figure (57,110.7 average, 57,119 max
+  instruction count is an emulated Cortex-A9 figure (57,575.7 average, 57,584 max
   per 64-frame callback).
 
 MIT licence; notices in LICENSES.txt.
