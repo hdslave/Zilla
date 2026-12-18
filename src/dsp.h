@@ -101,4 +101,18 @@ inline float polyBlep(float t, float dt)
     return 0.0f;
 }
 
+// Soft saturation, unity small-signal gain, flat-clamped at +-1 beyond |z| = 3: a degree-11 odd polynomial for
+// the familiar rational tanh z*(27+z^2)/(27+9z^2) (max error 0.003) with no division on the hot path, since
+// VFP divide is slow on the Cortex-A9. Used by the ladder input pair and by Drive.
+inline float softSat(float z)
+{
+    if (z >= 3.0f)
+        return 1.0f;
+    if (z <= -3.0f)
+        return -1.0f;
+    const float z2 = z * z;
+    const float p = 1.0f + z2 * (-0.27837530f + z2 * (0.06755784f + z2 * (-0.01038675f + z2 * (0.00085661f + z2 * (-0.0000284805f)))));
+    return z * p;
+}
+
 } // namespace syl

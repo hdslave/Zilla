@@ -159,7 +159,8 @@ class Vocoder final : public PluginBase
         alignas(16) float sy1S1[kBands] {}, sy1S2[kBands] {}; // synthesizer, first 2-pole band-pass
         alignas(16) float syS1[kBands] {}, syS2[kBands] {};   // synthesizer, second 2-pole band-pass (the band output)
         alignas(16) float env[kBands] {};
-        alignas(16) float sm[kBands] {}; // the followers' output after one more short smoothing pole (ripple trim)
+        alignas(16) float sm[kBands] {};  // the followers' output after a fixed 2 ms smoothing pole (ripple trim)
+        alignas(16) float sm2[kBands] {}; // and a second, faster 1 ms pole: the final band gain is much smoother
         alignas(16) float gain[kBands] {};
         float envMax = 0;
     };
@@ -192,6 +193,7 @@ class Vocoder final : public PluginBase
     // Envelope followers, sibilance (the DIRECT high channel) and tone.
     float attCoef_ = 0.1f, relCoef_ = 0.001f;
     float smCoef_ = 0.01f;      // the post-follower smoothing pole (fixed 2 ms)
+    float sm2Coef_ = 0.02f;     // a second smoothing pole (fixed 1 ms): more ripple trim, negligible cost
     int hissMode_ = 1;          // 0 Buzz, 1 Hiss+Buzz, 2 Hiss (the Moog front-panel HISS/BUZZ mode)
     float sibHpA1_ = 0, sibHpA2_ = 0, sibHpA3_ = 0, sibHpK_ = 1.41421356f;
     float sib1S1_ = 0, sib1S2_ = 0, sib2S1_ = 0, sib2S2_ = 0;
@@ -215,8 +217,8 @@ class Vocoder final : public PluginBase
     // windowed-sinc decimator drops it back: this keeps the boosted saw's aliasing and saturation products out
     // of the audio band. The shelves and ladder coefficients are set for the 2x rate in onActivate/tuning.
     static constexpr uint32_t kDecTaps = 16;
-    float decTaps_[kDecTaps] {};
-    float decZ_[kDecTaps] {};
+    alignas(16) float decTaps_[kDecTaps] {};
+    alignas(16) float decZ_[kDecTaps] {};
 
     // 45 Hz 2-pole Butterworth high-passes on the modulator and on the wet output: mic-pre rumble cannot pump
     // the 50..159 Hz low band, and nothing below Moog's 50 Hz bottom leaves the plug-in.
@@ -225,26 +227,31 @@ class Vocoder final : public PluginBase
 
     inline float voiceLadder(float x)
     {
-        const float a = voiceG_, b = 1.0f - a;
+        // Four TPT one-poles, each in its one-multiply integrator form: v = (in - s) * a; y = v + s; s' = y + v.
+        // The zero-input response of the cascade is free4; solving the feedback loop exactly gives x1.
+        const float a = voiceG_;
         const float s1 = voiceS_[0], s2 = voiceS_[1], s3 = voiceS_[2], s4 = voiceS_[3];
-        const float free4 = b * (s4 + a * (s3 + a * (s2 + a * s1)));
+        const float free4 = (1.0f - a) * (s4 + a * (s3 + a * (s2 + a * s1)));
         float x1 = (x * voiceInGain_ - voiceK_ * free4) * voiceDenom_;
-        // Soft saturation (rational tanh) at the ladder input, unity small-signal gain. It rounds the saw's wrap
-        // and limits the resonant peak as an analog ladder's input pair does.
-        {
-            const float z = x1 * 0.8f;
-            const float z2 = z * z;
-            const float sat = z >= 3.0f ? 1.0f : z <= -3.0f ? -1.0f : z * (27.0f + z2) / (27.0f + 9.0f * z2);
-            x1 = sat * 1.25f;
-        }
-        const float y1 = a * x1 + b * s1;
-        const float y2 = a * y1 + b * s2;
-        const float y3 = a * y2 + b * s3;
-        const float y4 = a * y3 + b * s4;
-        voiceS_[0] = 2.0f * y1 - s1;
-        voiceS_[1] = 2.0f * y2 - s2;
-        voiceS_[2] = 2.0f * y3 - s3;
-        voiceS_[3] = 2.0f * y4 - s4;
+        // Soft saturation at the ladder input, unity small-signal gain. It rounds the saw's wrap and limits
+        // the resonant peak as an analog ladder's input pair does.
+        x1 = softSat(x1 * 0.8f) * 1.25f;
+        float v = (x1 - s1) * a;
+        const float y1 = v + s1;
+        const float n1 = y1 + v;
+        v = (y1 - s2) * a;
+        const float y2 = v + s2;
+        const float n2 = y2 + v;
+        v = (y2 - s3) * a;
+        const float y3 = v + s3;
+        const float n3 = y3 + v;
+        v = (y3 - s4) * a;
+        const float y4 = v + s4;
+        const float n4 = y4 + v;
+        voiceS_[0] = n1;
+        voiceS_[1] = n2;
+        voiceS_[2] = n3;
+        voiceS_[3] = n4;
         return y4;
     }
 
