@@ -37,7 +37,7 @@ inline double attackSeconds(double v)
 {
     return 0.001 * std::pow(50.0, v);
 }
-// Envelope follower release: 0..1 -> 5 ms .. 1 s; the default is 180 ms, the long, singing Moog decay.
+// Envelope follower release: 0..1 -> 5 ms .. 1 s; the default is 20 ms, the Moog's fast analyzer response.
 inline double releaseSeconds(double v)
 {
     return 0.005 * std::pow(200.0, v);

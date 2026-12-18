@@ -1120,9 +1120,9 @@ void testFormants()
         }
         std::printf("   bank response sweep: all bands %.1f..%.1f dB (%.1f); bands 1..15 %.1f..%.1f dB (%.1f)\n",
                     lo, hi, hi - lo, loMid, hiMid, hiMid - loMid);
-        check(hiMid - loMid < 8.0, "coherent bank response is flat across the 15 mid and high bands");
+        check(hiMid - loMid < 5.0, "coherent bank response is flat across the 15 mid and high bands");
     }
-    // Sub-bass rumble high-pass: a 45 Hz sine must sit well below an 80 Hz sine.
+    // Sub-bass rumble high-pass: a 30 Hz sine must sit well below an 80 Hz sine (the 45 Hz high-pass is above it).
     {
         auto lowPower = [&](double f) {
             Instance in;
@@ -1141,9 +1141,9 @@ void testFormants()
             in.deactivate();
             return goertzel(r.l, 22050, 22050, f);
         };
-        const double p45 = lowPower(45.0), p80 = lowPower(80.0);
-        std::printf("   sub-bass: 45 Hz %.2e vs 80 Hz %.2e (%.1f dB)\n", p45, p80, 10.0 * std::log10(p45 / p80));
-        check(p45 < 0.12 * p80, "the 45 Hz high-pass removes sub-bass rumble");
+        const double p30 = lowPower(30.0), p80 = lowPower(80.0);
+        std::printf("   sub-bass: 30 Hz %.2e vs 80 Hz %.2e (%.1f dB)\n", p30, p80, 10.0 * std::log10(p30 / p80));
+        check(p30 < 0.08 * p80, "the 45 Hz high-pass removes sub-bass rumble");
     }
     // Aliasing: high saw note through one open band; measure the harmonic at 3x the note against the alias
     // that a 1x-sampled PolyBLEP saw produces at 2992 Hz from its 45th harmonic.

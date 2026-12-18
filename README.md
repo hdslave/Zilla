@@ -44,12 +44,12 @@ That covers the three ways a vocoder is used on the SP-16:
 ## Signal path
 
 ```
-  Modulator (In / Aux) ──► 45 Hz high-pass ──► 16 analysis 4-pole band-pass filters ──► envelope followers ──┐
+  Modulator (In / Aux) ──► 45 Hz high-pass ──► 16 analysis filters (band 0 low-pass, 15 stagger-tuned 4-pole BPFs) ──► envelope followers ──┐
         │                                                                    (Attack, Release, Hold)           │
         │                                                                     + 2 ms + 1 ms ripple trim        │
         └──► high-pass x2 ──► low-pass 15 kHz ──► Sibilance ──► DIRECT high channel                            │
                                                                                                               ▼
-  Carrier (Voice 2x oversampled / In / Aux) ──► 16 synthesis 4-pole band-pass filters ──► × envelopes ──► sum ──► + direct highs
+  Carrier (Voice 2x oversampled / In / Aux) ──► 16 synthesis filters (exact counterparts) ──► × envelopes ──► sum ──► + direct highs
                                                                                                               │
         ──► Hiss/Buzz mode + Balance ──► 45 Hz high-pass ──► Drive (soft saturation) ──► Tone (tilt EQ) ──► Gain ──► Mix ──► Out
 ```
@@ -57,15 +57,16 @@ That covers the three ways a vocoder is used on the SP-16:
 Every stage runs frame by frame on a fixed 16-frame control tick, so the output does not depend on how the host
 splits blocks.
 
-- **Analysis / synthesis bank**: each of the 16 channels on each side is a 4-pole band-pass (two cascaded
-  topology-preserving state-variable band-pass stages), with the stage Q solved so the combined −3 dB points land
-  on the channel edges: stage Q 0.526 for the wide 50–159 Hz band and 2.780 for each 1/3-octave band at the
-  default Sharp (50 %). Each stage's band-pass output is scaled by 1/Q, so peak gain is 1 for every band and a tone
-  at a band centre keeps its level as Sharp changes. The synthesis bands are 0.8 × that Q (a little wider), and
-  neighbouring synthesis bands alternate polarity: at a shared crossover two 4-pole band-passes are 180° apart,
-  so flipping every other band puts them in phase and removes the comb notch a same-polarity sum would leave at
-  every band edge. `Shift` moves the synthesis bands against the analysis bands (formant shift); `Spread`
-  stretches their spacing about 159 Hz.
+- **Analysis / synthesis bank**: band 0 is a 2-pole Butterworth low-pass at 159 Hz (the Moog 50–159 Hz channel;
+  its second vector stage is parked at maxF as a unity pass-through so all 16 lanes share one vector loop).
+  Bands 1–15 are each two stagger-tuned 2-pole TPT state-variable band-pass stages with stage Q 7.8 (the Bode
+  7702 schematic), centres fc/√1.180814 and fc·√1.180814, so the pair's −3 dB points land on the 1/3-octave Moog
+  edges while adjacent-band rejection at a band centre improves from −8.5 dB (two identical lower-Q stages) to
+  −13.5 dB. Each pair is scaled for unit peak gain (its raw cascade peak is Q²/(1 + (Q·x)²), x = √d − 1/√d).
+  The synthesis filters correspond exactly to the analysis filters (same Q, stagger and low-pass band 0, as the
+  Bode manual describes), shifted by `Shift`; neighbouring synthesis bands alternate polarity to remove the
+  crossover comb (a chosen digital sum fix, not a Moog claim). `Sharp` scales the band-pass stage Q by ×0.5..×2
+  about 7.8 (band 0 stays the Moog low-pass); `Spread` stretches their spacing about 159 Hz.
 - **Followers**: full-wave rectification into an asymmetric attack/release follower (default 6 ms / 20 ms — the
   Moog's ultra-fast analyzer response; release reaches 1 s for long tails), then
   two fixed smoothing poles (2 ms, then 1 ms) that remove the rectifier's pitch-rate ripple so the band gain moves
@@ -91,7 +92,8 @@ splits blocks.
   band. Defaults: A1 (MIDI 33, 55 Hz), ladder cutoff 5.95 kHz, 18 % resonance.
 - **Sub-bass clean-up**: a 45 Hz 2-pole Butterworth high-pass on the modulator stops mic-pre rumble pumping the
   50–159 Hz low band, and the same high-pass on the wet output keeps the result above Moog's 50 Hz bottom. A
-  45 Hz sine through the default bank lands 12 dB below an 80 Hz sine (coherent test).
+  30 Hz sine through the default bank lands 14.4 dB below an 80 Hz sine (coherent test); the low channel itself
+  is now a low-pass, so 45 Hz passes close to Moog's 50 Hz bottom as it should.
 
 ## Controls
 
@@ -105,7 +107,7 @@ Twenty-four parameters on four encoder pages. All parameters are automatable; ch
 | 2 | Carrier | Voice, In L+R, In L, In R, Aux L+R, Aux L, Aux R | Voice | Where the carrier comes from |
 | 3 | Shift | −12 .. +12 st | 0 | Moves the synthesis bands against the analysis bands: formant shift (positive: smaller, brighter voice; negative: deeper) |
 | 4 | Spread | 0 .. 100 % | 50 % | Stretches the Moog spacing about 159 Hz (×0.8 .. ×1.2): 50 % is the exact Moog layout (50–159 Hz low band, 159–5080 Hz in fifteen four-semitone bands); 0 % ends near 2.5 kHz, 100 % near 10 kHz |
-| 5 | Sharp | 0 .. 100 % | 50 % | Channel selectivity: band Q ×0.5 .. ×2 about the Moog widths (50 %: 1/3-octave bands, stage Q 2.78; band 0 Q 0.53) |
+| 5 | Sharp | 0 .. 100 % | 50 % | Channel selectivity: band-pass stage Q ×0.5 .. ×2 about the Moog widths (50 %: 1/3-octave bands, stage Q 7.8; band 0 stays the Moog low-pass) |
 | 6 | Mix | 0 .. 100 % | 100 % | Dry/wet, linear; the host's own slot MIX still applies |
 
 ### Page 2 — Response
@@ -178,22 +180,23 @@ Eight bundled factory presets (load keys are permanent):
   (four semitones, ×2^(1/3)) apart. That makes a very wide bass channel (50–159 Hz, 1.67 octaves) plus fifteen
   1/3-octave bands. This is the default bank (`Spread` 50 %); the published lists differ between 2504 and 2540 Hz
   for the one off-grid separator, and the clean 2540 Hz value is used here.
-- **4-pole channels with a phase-aligned synthesis sum**: each band-pass is two cascaded 2-pole TPT state-variable
-  stages with the stage Q solved so the combined −3 dB points sit on the Moog crossover edges. The classic
-  Moog-modelled *classic vocoder* patches (Cycling '74's Max/MSP tutorial "Building a Vocoder" and its cmtext,
-  "a classic Moog based vocoder") double the band-pass filters per channel exactly this way "to get narrower bands
-  with better separation"; here the envelopes are taken from the second stage and the carrier is shaped by the
-  same two-stage cascade. The gentler skirts cut cross-band crosstalk, but two same-polarity 4-pole band-passes
-  are 180° apart at their shared crossover and cancel there; the synthesis bank therefore alternates the polarity
-  of neighbouring bands and widens them slightly (synthesis Q 0.8 × analysis Q), which brings them in phase and
-  gives a smooth recombined sum. A coherent sweep (the same sine on modulator and carrier at all 16 band centres
-  and 15 internal edges) now spans −3.3 .. +1.6 dB across the 15 mid and high bands (4.9 dB; the full 31-point
-  sweep including the deliberately trimmed low band is −12.7 .. +1.6 dB); before the polarity fix the same sweep
+- **Bode/Moog stagger-tuned channels with a phase-aligned synthesis sum**: the fifteen band-pass channels are
+  two cascaded 2-pole TPT state-variable stages at stage Q 7.8, detuned by d = 1.180814 about the band centre so
+  the pair's −3 dB points sit on the Moog crossover edges. Compared with two identical lower-Q stages, the
+  stagger gives 5 dB more rejection of the neighbouring band at a band centre (−13.5 dB vs −8.5 dB), which is the
+  sharper formant detail here. The synthesis filters are exact counterparts of the analysis filters (same Q,
+  stagger and low-pass band 0); neighbouring synthesis bands alternate polarity because two same-polarity
+  4-pole band-passes are 180° apart at a shared crossover and cancel there (the polarity fix is a chosen digital
+  sum fix, not from the Moog). A coherent sweep (the same sine on modulator and carrier at all 16 band centres
+  and 15 internal edges) now spans −2.6 .. +1.0 dB across the 15 mid and high bands (3.6 dB; the full 31-point
+  sweep including the trimmed low-pass band is −10.1 .. +1.0 dB, 11.1 dB); before the polarity fix the same sweep
   spanned 15.2 dB.
-- **Moog filter geometry and Constant-Q trim**: each stage output is scaled by 1/Q (unit peak gain), and a fixed
-  per-octave band trim `kBankTilt = −0.05` above 159 Hz with `kBand0Trim = 0.2` on the wide low band keeps the
-  speech-plus-voice balance warm but even with a little more presence in the top bands (measurements below). No
-  per-note regulation is needed; a single low saw at A1 (55 Hz) has harmonics in every channel.
+- **Moog filter geometry and trim**: band 0 is a 2-pole Butterworth low-pass at 159 Hz (its second vector stage is
+  parked at maxF as a unity pass-through, a zero-cost way to keep all 16 lanes in one vector loop). Each band-pass
+  pair is scaled for unit peak gain, and a fixed per-octave band trim `kBankTilt = −0.05` above 159 Hz with
+  `kBand0Trim = 0.35` on the low-pass channel keeps the speech-plus-voice balance warm but even with a little
+  more presence in the top bands (measurements below). No per-note regulation is needed; a single low saw at A1
+  (55 Hz) has harmonics in every channel.
 - **DIRECT highs 5080–15000 Hz**: the modulator above 5.08 kHz is added straight to the output through a true
   4th-order Butterworth high-pass (Q 0.5412 and 1.3066, −3 dB on the split) and a 15 kHz one-pole roof (Moog's
   published DIRECT channel range), balanced with the bands by `Balance`, giving natural consonants without a
@@ -212,7 +215,7 @@ Eight bundled factory presets (load keys are permanent):
   with the neutral bank voicing, so a neutral carrier (such as white noise) still lands where its own spectrum
   says. The oscillator, ladder and shelves run oversampled 2× and pass a 16-tap windowed-sinc decimator, so the
   boosted highs and the ladder's saturation stay clean: a high saw note (C6) measured against the 3rd harmonic
-  shows its worst 1×-fold alias (2992.5 Hz, from the 45th harmonic) at −59.1 dB, with the alias measurement
+  shows its worst 1×-fold alias (2992.5 Hz, from the 45th harmonic) at −59.0 dB, with the alias measurement
   Hann-windowed so strong-tone leakage cannot mask it.
 - **Analog tolerance**: `Tolerance` adds fixed, identical-every-time pitch and gain scatter to each band, like the
   trimmer and capacitor tolerances of an analog bank; it thickens the sound without changing on every note.
@@ -224,28 +227,33 @@ Eight bundled factory presets (load keys are permanent):
 The SP-16's i.MX 6Quad runs four Cortex-A9 cores at 996 MHz: 32 KiB L1 caches with 32-byte lines, no fused
 multiply-add (VFPv4 is not legal). A 64-frame callback at 44.1 kHz is 1.45 ms.
 
-- **The 16-band, 4-pole banks run four bands per NEON vector, four vectors per sample.** Each band group runs its
-  analysis pass over the segment first (keeping coefficients, both stages' states and the two follower values in
-  registers) and then its synthesis pass, which keeps its own coefficients and states in registers the same way;
-  a tiny 16 × 16 gain scratch carries envelopes between the passes. The synthesis pass uses the separate,
-  slightly wider synthesis Q and 1/Q scaling.
+- **The 16-band bank runs four bands per NEON vector, four vectors per sample.** Each group runs its analysis
+  filter pass over the segment, then a separate envelope-follower pass, then its synthesis pass; a tiny 16 × 16
+  scratch carries the band signals and envelopes between the passes. Splitting the followers out keeps the
+  filter loops to coefficients and filter states only, which removes the register spills the combined loop had.
+  Group 0's lane 0 is the band-0 low-pass (output v2 selected with a lane mask) while groups 1..3 are all
+  band-pass and use a specialised loop without the mask or gain registers. The synthesis pass uses the exact
+  counterpart coefficients and the same unit-peak scaling.
 - **The control rate is 16 frames, and coefficients are cached.** `tanf`/`exp2f` calls and the edge and Q
   maths run only while a shaping control (Shift, Spread, Sharp, Tolerance, Attack, Release, Sib freq, Cutoff,
   Resonance, Tone, pitch) is actually moving. In steady state `controlTick` is a handful of comparisons.
 - **No libm calls and no divides on the hot path.** The ladder and Drive saturate through a division-free
   polynomial, the ladder runs four one-multiply TPT integrators, the 2× voice's 16-tap decimator shifts its
   history and takes its dot product in NEON, the 16 synthesis band contributions are reduced once per frame
-  rather than once per band group, the NEON path no longer pre-clears the wet scratch it overwrites, and the
-  two analog-drift LFOs advance once per 16-frame control tick instead of every sample (their step is far finer
-  than the 0.37 Hz / 5.3 Hz LFOs need). The plug-in target builds with `-funroll-loops` alongside `-O3`. Per-sample work is multiplies and adds plus the DIRECT high and 45 Hz
-  high-pass filters; the only square roots are 16 display-level conversions once per process call.
+  rather than once per band group, the NEON path no longer pre-clears the wet scratch it overwrites, the two
+  analog-drift LFOs advance once per 16-frame control tick instead of every sample (their step is far finer than
+  the 0.37 Hz / 5.3 Hz LFOs need), and the follower pass is separate from the filter loops to avoid register
+  spills. The plug-in target builds with `-funroll-loops` alongside `-O3`. Per-sample work is multiplies and adds
+  plus the DIRECT high and 45 Hz high-pass filters; the only square roots are 16 display-level conversions once
+  per process call.
 - **Sleep**: when the input is silent and the envelopes are down the plug-in clears its filters and returns
   `CLAP_PROCESS_SLEEP`; the built-in oscillator phase is frozen with the rest, so a wake is bit-identical to a host
   that kept calling process (checked against the conformance kit's sleep modes).
 - **Measured**: with the default `Classic 16` patch and the conformance kit's test signal, after warm-up, a 64-frame
-  `process` call costs **59,600.6 guest instructions average, 59,616 max** (GCC 11.4, `qemu-arm -cpu cortex-a9`,
-  AArch32 NEON path; 61,041.3 in the previous revision, 61,272.5 in revision 5, 64,432.8 in revision 4, 47,291.5
-  with the 4-pole bank before the 2× voice and high-passes, 34,221 with the earlier 2-pole banks). The cost is per call regardless of block size. No allocation, locking or file access happens in
+  `process` call costs **59,407.8 guest instructions average, 59,424 max** (GCC 11.4, `qemu-arm -cpu cortex-a9`,
+  AArch32 NEON path; 59,600.6 in revision 7, 61,041.3 in revision 6, 61,272.5 in revision 5, 64,432.8 in
+  revision 4, 47,291.5 with the 4-pole bank before the 2× voice and high-passes, 34,221 with the earlier 2-pole
+  banks). The cost is per call regardless of block size. No allocation, locking or file access happens in
   `process`. Reproduce: build `build-unit` with the toolchain file, read the addresses of `bench_begin` / `bench_end`
   with `arm-linux-gnueabi-nm build-unit/syllable-bench`, and run
   `qemu-arm -cpu cortex-a9 -L /opt/sp16/sysroot -plugin <qemu-callback-count.so>,begin=<addr>,end=<addr> ./build-unit/syllable-bench ./build-unit/Syllable.clap 64`
@@ -279,7 +287,7 @@ the same toolchain file and run it with `--unit` (as the sp16plugins guide descr
 
 ### What was run, and the results
 
-On this Mac (2026-12-17, revision 7), with `sp16plugins` at `7e9603d` and `sp16plugins-check 0.2.0`:
+On this Mac (2026-12-17, revision 8), with `sp16plugins` at `7e9603d` and `sp16plugins-check 0.2.0`:
 
 - Desktop build (Apple clang, arm64): `sp16plugins-check -j 3 build/Syllable.clap` —
   **25 passed, 0 failed, 0 warnings, 1 skipped** (the skipped group is `notes`, which applies to instruments;
@@ -292,30 +300,30 @@ On this Mac (2026-12-17, revision 7), with `sp16plugins` at `7e9603d` and `sp16p
 - Unit build under `qemu-arm -cpu cortex-a9`: `sp16plugins-check --unit` — **34 passed, 0 failed, 0 warnings,
   1 skipped**, including the binary checks above and the same bit-identical block and sleep results.
 - `syllable-plugin-test` (this repo's test host) passes on the desktop and, cross-built, under `qemu-arm` (ALL OK,
-  36 s): metadata and parameter text (including `NN% Buzz` / `Balanced` / `NN% Hiss`), state and presets,
+  35 s): metadata and parameter text (including `NN% Buzz` / `Balanced` / `NN% Hiss`), state and presets,
   block-size invariance, all six modulator and seven carrier routings differing pairwise, aux input driving the
-  vocoder, note tracking (C3 vs D#3 on 130.8/155.6 Hz: 0.0000/0.0000 and 0.0000/0.0000), Attack (half-rise 12.5 ms
-  fast vs 39.9 ms slow), Release tails (1.0–1.2 s: short 0.0000, long 0.1198), Hold sustaining (0.1727), sleep/wake,
+  vocoder, note tracking (C3 vs D#3 on 130.8/155.6 Hz: 0.0000/0.0000 and 0.0001/0.0000), Attack (half-rise 12.5 ms
+  fast vs 39.9 ms slow), Release tails (1.0–1.2 s: short 0.0000, long 0.1075), Hold sustaining (0.1527), sleep/wake,
   screen dirty rectangles and both screen versions, formant tracking with 600/1800 Hz tones (600 Hz modulator:
-  600 Hz 2.08e-5 vs 1800 Hz 6.81e-9; 1800 Hz modulator: 1800 Hz 1.32e-5 vs 600 Hz 1.58e-8), coherent bank sweep
+  600 Hz 2.83e-5 vs 1800 Hz 1.67e-9; 1800 Hz modulator: 1800 Hz 1.06e-5 vs 600 Hz 3.53e-9), coherent bank sweep
   (same sine on modulator and carrier across all 16 band centres and 15 internal edges: bands 1..15 span
-  −3.3 .. +1.6 dB, range 4.9 dB; all 31 points −12.7 .. +1.6 dB, range 14.3 dB with the trimmed 50–159 Hz low
-  band), sub-bass high-pass (45 Hz vs 80 Hz: 4.92e-4 vs 7.62e-3, −11.9 dB), saw aliasing (C6 note through
-  band 13, Hann-windowed: 3rd harmonic 4.06e-3, 2992.5 Hz alias 4.86e-9, −59.2 dB), Sibilance opening the
-  8–9.5 kHz DIRECT path (off 1.53e-10, full 1.48e-6), Balance tilting high/low power from 2.85e-4 (Buzz) to
-  8.96e+1 (Hiss), Hiss/Buzz modes (200 Hz modulator: Buzz 0.170, Hiss+Buzz 0.170, Hiss 0.000; 8 kHz modulator:
-  0.009 / 0.194 / 0.194), envelope-tracking correlation 0.95 on the synthetic talk signal, and the band balances
+  −2.6 .. +1.0 dB, range 3.6 dB; all 31 points −10.1 .. +1.0 dB, range 11.1 dB with the trimmed low-pass band),
+  sub-bass high-pass (30 Hz vs 80 Hz: 5.51e-4 vs 1.53e-2, −14.4 dB), saw aliasing (C6 note through band 13,
+  Hann-windowed: 3rd harmonic 3.30e-3, 2992.5 Hz alias 4.12e-9, −59.0 dB), Sibilance opening the 8–9.5 kHz DIRECT
+  path (off 2.28e-10, full 1.49e-6), Balance tilting high/low power from 3.79e-4 (Buzz) to 7.90e+1 (Hiss),
+  Hiss/Buzz modes (200 Hz modulator: Buzz 0.189, Hiss+Buzz 0.189, Hiss 0.000; 8 kHz modulator:
+  0.003 / 0.194 / 0.194), envelope-tracking correlation 0.95 on the synthetic talk signal, and the band balances
   below.
-- Levels with the kit's test signal at default settings: RMS 0.173, peak 0.634. Synthetic talk through
-  the default patch (voice carrier, A1 saw): RMS 0.043, peak 0.437; the `Classic 16` preset adds +3 dB wet
-  gain (RMS 0.062, peak 0.592). Per-band balances (Welch PSD, dB relative to the
+- Levels with the kit's test signal at default settings: RMS 0.157, peak 0.660. Synthetic talk through
+  the default patch (voice carrier, A1 saw): RMS 0.054, peak 0.429; the `Classic 16` preset adds +3 dB wet
+  gain (RMS 0.078, peak 0.582). Per-band balances (Welch PSD, dB relative to the
   16-band mean, bands: 50–159 Hz, then fifteen four-semitone bands from 159 to 5080 Hz):
-  - talk + default voice: `+5.7 -2.6 +5.8 +1.8 +3.2 +2.7 +0.5 -0.4 -6.5 -9.8 -12.9 -16.8 -20.2 -23.4 -25.2 -28.0`
-  - talk + white-noise carrier: `-2.9 -4.6 +3.4 +1.8 +3.5 +5.4 +4.3 +3.0 -3.2 -6.1 -9.8 -11.1 -13.3 -15.1 -15.8 -15.5`
-  - white noise modulator + white-noise carrier: `-22.3 -18.6 -17.1 -16.1 -13.8 -11.5 -10.0 -7.9 -6.8 -4.5 -1.7 -0.6 +2.0 +3.3 +6.2 +7.4` (the shot-noise tilt of a constant-Q bank; the voice shelves supply the same tilt for the built-in saw)
+  - talk + default voice: `+7.5 -0.2 +3.2 +1.4 +2.8 +2.4 +0.4 -1.1 -6.6 -10.3 -14.3 -17.8 -20.5 -23.2 -26.8 -31.1`
+  - talk + white-noise carrier: `-1.8 -6.0 +2.0 +2.6 +3.5 +5.6 +4.6 +2.7 -2.6 -5.7 -10.5 -11.5 -13.3 -15.0 -16.7 -18.0`
+  - white noise modulator + white-noise carrier: `-21.7 -17.7 -16.5 -14.2 -12.6 -10.1 -8.6 -6.5 -5.3 -3.1 -0.5 +0.8 +2.9 +4.5 +6.0 +5.8` (the shot-noise tilt of a constant-Q bank; the voice shelves supply the same tilt for the built-in saw)
   - the narrow talk-signal spectrum itself (no vocoder): `+9.3 -18.1 +4.5 -9.1 +1.5 +1.5 -0.6 -2.1 -10.7 -11.5 -17.9 -19.0 -23.0 -24.5 -26.8 -27.9`
   The default voice tracks the talk spectrum within a few dB across the mid bands and rolls off gently to
-  −30 dB at the top band; band 1 (159–200 Hz) sits near the mean because the A1 saw's third harmonic (165 Hz)
+  −31 dB at the top band; band 1 (159–200 Hz) sits near the mean because the A1 saw's third harmonic (165 Hz)
   lands there.
 
 ### What was not run
@@ -347,25 +355,37 @@ On this Mac (2026-12-17, revision 7), with `sp16plugins` at `7e9603d` and `sp16p
   a few milliseconds ("6 ms"). Published descriptions disagree on whether the panel labels are channel centres or
   crossover edges; treating them as contiguous band edges fits both the listed separators and the 16-channel
   count and is the reading used here.
+- The Bode Vocoder 16-channel Model 7702 user manual (Harald Bode, 1977; the design Moog licensed as the 327A /
+  MBVO; PDF copy at wavemakers-synth.com): the analyzer's lowest filter is a low-pass covering 50–159 Hz and the remaining fifteen are 1/3-octave
+  band-pass filters; the synthesizer's 16 VCAs drive 16 band-pass filters that "exactly correspond" to the
+  analyzer's; the analyzer takes its envelope before the VCA. The manual also describes a built-in pink-noise
+  generator and a voice-activated Hiss/Buzz discriminator (unvoiced "s" sounds gate noise into the carrier input
+  and open the 5080–15000 Hz bypass in switched mode; voiced sounds gate the external carrier). Syllable keeps
+  the Hiss/Buzz choice manual and its Hiss path is the DIRECT high channel; the internal pink-noise gate is not
+  implemented here.
+- The boochow.com teardown of the Bode 7702 schematic (`blog.boochow.com/article/vocoder-3.html`): the lowest
+  channel is a low-pass, and the other fifteen are two cascaded op-amp band-pass filters with each stage's Q
+  set to about 7.8 (narrower than the Roland VP-330 / Korg VC-10 stages).
 - Published Moog-modelled vocoder practice (not code): the Cycling '74 classic-vocoder patch / cmtext doubles the
-  band-pass filters per channel (two cascaded 2-pole sections) for narrower bands and better separation, and gives
-  its resynthesis filters a shared Q "for the resynthesis 4-pole filter channels".
-- Chosen here: the edge-based channeliser and the stage-Q formula `Q = 0.6436·sqrt(R)/(R − 1)` (stage Q 0.526
-  and 2.780 at Spread 50 %, Sharp 50 %); Spread mapping 0.8 + 0.4·Spread; the 50..159 Hz low band and the 2540 Hz
-  off-grid separator; unit-peak 1/Q scaling of each band-pass stage; synthesis Q 0.8 × analysis Q with alternating
-  synthesis-band polarity (the polarity fix and width factor are chosen here, not from the Moog); `kBankTilt =
-  −0.05` and `kBand0Trim = 0.2`; attack 1 .. 50 ms, release 5 ms .. 1 s (default 20 ms = value 0.26, chosen to
-  match the Moog's fast analyzer response), the 2 ms + 1 ms post-follower smoothing poles; the 4th-order Butterworth DIRECT high-pass (Q 0.5412 /
-  1.3066) with its 15 kHz roof; Balance gains 1 − 0.65·b and 1 + b; ladder feedback 3.2 ×
-  Resonance, input gain 1 + 0.75 k, cutoff mapping 80 × 150^v, the ladder input's division-free degree-11
-  polynomial soft saturation for the rational-`tanh` curve (max error 0.003, sat at ±1.25, unity small-signal gain
-  at z = 0.8·x); the two drift LFOs (0.37 Hz at ±0.18 %, 5.3 Hz at ±0.05 %, advanced once per 16-frame
-  control tick); the two
-  brightness shelves (260 Hz / 1.23 kHz and 2.37 kHz / 7.62 kHz, fitted to `(f/159)^0.65`); the 2× oversampled
-  voice with a 16-tap Blackman-windowed-sinc decimator (cutoff 0.42 fs); the 45 Hz 2-pole Butterworth high-passes
-  on the modulator and the wet output; the A1 default note; voice level −9 dB; the overall wet constant
-  `kMakeup` 20; all preset values and the choice names. These are voicings tuned against the synthetic talk signal
-  and the conformance kit's test signal, not measured values from a particular instrument.
+  band-pass filters per channel (two cascaded 2-pole sections) for narrower bands and better separation.
+- Chosen here: the edge-based channeliser and the 2540 Hz off-grid separator; Spread mapping 0.8 + 0.4·Spread;
+  the Bode/Moog stage Q 7.8 for bands 1–15, with stagger detune d = 1.180814 solved numerically against the exact
+  TPT state-variable response so the pair's −3 dB points sit on the 1/3-octave Moog edges; Sharp scaling the
+  band-pass stage Q by ×0.5..×2; band 0 as a 2-pole Butterworth low-pass at 159 Hz with its second vector stage
+  parked at maxF (0.42 fs) as a unity pass-through; unit-peak scaling by 1/sqrt(Q²/(1+(Q·x)²)) with
+  x = sqrt(d) − 1/sqrt(d); the synthesis filters exactly corresponding to the analysis filters with alternating
+  synthesis-band polarity (the polarity fix is chosen here, not from the Moog); `kBankTilt = −0.05` and
+  `kBand0Trim = 0.35`; attack 1 .. 50 ms, release 5 ms .. 1 s (default 20 ms = value 0.26, chosen to match the
+  Moog's fast analyzer response), the 2 ms + 1 ms post-follower smoothing poles; the 4th-order Butterworth
+  DIRECT high-pass (Q 0.5412 / 1.3066) with its 15 kHz roof; Balance gains 1 − 0.65·b and 1 + b; ladder feedback
+  3.2 × Resonance, input gain 1 + 0.75 k, cutoff mapping 80 × 150^v, the ladder input's division-free degree-11
+  polynomial soft saturation for the rational-`tanh` curve (max error 0.003, sat at ±1.25, unity small-signal
+  gain at z = 0.8·x); the two drift LFOs (0.37 Hz at ±0.18 %, 5.3 Hz at ±0.05 %, advanced once per 16-frame
+  control tick); the two brightness shelves (260 Hz / 1.23 kHz and 2.37 kHz / 7.62 kHz, fitted to `(f/159)^0.65`);
+  the 2× oversampled voice with a 16-tap Blackman-windowed-sinc decimator (cutoff 0.42 fs); the 45 Hz 2-pole
+  Butterworth high-passes on the modulator and the wet output; the A1 default note; voice level −9 dB; the
+  overall wet constant `kMakeup` 17; all preset values and the choice names. These are voicings tuned against the
+  synthetic talk signal and the conformance kit's test signal, not measured values from a particular instrument.
 
 ## Licence
 

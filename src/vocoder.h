@@ -150,10 +150,14 @@ class Vocoder final : public PluginBase
     };
     struct Bands // coefficients and state of the two 16-band, 4-pole filter banks
     {
+        // Two stagger-tuned 2-pole stages per channel: A = stage 1, B = stage 2. Band 0 is a 4th-order
+        // Butterworth low-pass (stage 1 Q 0.5412, stage 2 Q 1.3066); bands 1..15 are two 2-pole band-passes
+        // with stage Q 7.8, detuned by 1.1808 about the band centre (the Bode/Moog channel filter).
         alignas(16) float anA1[kBands] {}, anA2[kBands] {}, anA3[kBands] {};
+        alignas(16) float anB1[kBands] {}, anB2[kBands] {}, anB3[kBands] {};
         alignas(16) float syA1[kBands] {}, syA2[kBands] {}, syA3[kBands] {};
-        alignas(16) float qInv[kBands] {};   // 1/Q of the analysis stages: band outputs scaled by it (unit peak gain)
-        alignas(16) float syQInv[kBands] {}; // 1/Q of the synthesis stages (slightly wider: 0.8 x the analysis Q)
+        alignas(16) float syB1[kBands] {}, syB2[kBands] {}, syB3[kBands] {};
+        alignas(16) float qInv[kBands] {}; // stage scaling for unit peak gain; 1.0 for the band-0 low-pass
         alignas(16) float an1S1[kBands] {}, an1S2[kBands] {}; // analyzer, first 2-pole band-pass
         alignas(16) float anS1[kBands] {}, anS2[kBands] {};   // analyzer, second 2-pole band-pass (the band output)
         alignas(16) float sy1S1[kBands] {}, sy1S2[kBands] {}; // synthesizer, first 2-pole band-pass

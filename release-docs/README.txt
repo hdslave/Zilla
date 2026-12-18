@@ -3,10 +3,11 @@ hdslave Syllable 0.1.0
 
 A vintage-style 16-channel vocoder effect for the SP-16 (CLAP id com.hdslave.syllable),
 built around the channel layout of the 1979 Moog 16-channel vocoder (Model 327A / MBVO):
-a wide 50..159 Hz low band, then fifteen four-semitone (major-third) bands from 159 Hz to
-5080 Hz, each split by a 4-pole (two cascaded 2-pole) band-pass filter; a phase-aligned
-synthesis bank (alternating band polarity, slightly wider synthesis bands); 45 Hz rumble
-high-passes on the modulator and wet output; a DIRECT high channel above 5080 Hz
+a 50..159 Hz low channel (a 2-pole low-pass, as in the Bode 7702 circuit), then fifteen
+four-semitone (major-third) bands from 159 Hz to 5080 Hz, each a pair of stagger-tuned
+2-pole band-pass stages at the Bode/Moog stage Q of 7.8; synthesis filters that exactly
+correspond to the analysis filters, with alternating band polarity for a smooth sum;
+45 Hz rumble high-passes on the modulator and wet output; a DIRECT high channel above 5080 Hz
 (4th-order Butterworth split, Sibilance, 5080..15000 Hz); the Hiss / Buzz selector and Balance; smooth envelope
 followers (two ripple-trimming poles) with a fast attack and 20 ms release default (the
 Moog's fast analyzer response; up to 1 s for singing tails); analog tolerance.
@@ -58,10 +59,10 @@ ENCODERS (four pages of six)
   Output    Level, Drive, Tone, Gain, Tolerance, Balance
 
   Spread stretches the Moog spacing about 159 Hz (x0.8..x1.2): 50% (default) is the
-  exact Moog layout (50..159 Hz low band, 159..5080 Hz in fifteen four-semitone
-  bands); 0% ends near 2.5 kHz, 100% near 10 kHz. Sharp scales every band's Q by
-  x0.5..x2 about the Moog widths (50% = 1/3-octave bands, stage Q 2.78; the low
-  band Q 0.53). Sibilance is the level of the DIRECT high channel (the modulator
+  exact Moog layout (50..159 Hz low-pass channel, 159..5080 Hz in fifteen
+  four-semitone bands); 0% ends near 2.5 kHz, 100% near 10 kHz. Sharp scales the
+  band-pass stage Q by x0.5..x2 about the Moog widths (50% = 1/3-octave bands,
+  stage Q 7.8; the low channel stays the Moog low-pass). Sibilance is the level of the DIRECT high channel (the modulator
   above Sib freq, 2..12 kHz, default 5.08 kHz, 15 kHz roof). Hiss/Buzz picks what
   reaches the output: Buzz (16 vocoded bands only), Hiss+Buzz (both, default),
   Hiss (direct highs only); Balance (-100% Buzz .. 0 Balanced .. +100% Hiss) tilts
@@ -89,7 +90,7 @@ STATUS
   1 skipped: the notes group, which does not apply to an effect) and --unit on
   the ARM build under qemu-arm (34 passed, 0 failed, 0 warnings, 1 skipped). Not
   yet run on a physical SP-16 or in DriftOS, and not yet listened to by ear. The
-  instruction count is an emulated Cortex-A9 figure (59,600.6 average, 59,616 max
+  instruction count is an emulated Cortex-A9 figure (59,407.8 average, 59,424 max
   per 64-frame callback).
 
 MIT licence; notices in LICENSES.txt.

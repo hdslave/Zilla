@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstring>
 #include <new>
+#include <type_traits>
 
 #if defined(__ARM_NEON)
 #include <arm_neon.h>
@@ -227,15 +228,23 @@ constexpr float kScatterGain[Vocoder::kBands] = {-0.569f, 0.038f, 0.611f, -0.797
                                                  -0.659f, 0.641f, 0.844f, -0.722f, -0.966f, -0.674f, 0.922f, -0.110f};
 static_assert(Vocoder::kBands == 16, "the scatter tables list sixteen bands");
 
-// The 1979 Moog 16-channel vocoder (Model 327A / MBVO, designed by Harald Bode) splits the program with a low band
-// from 50 to 159 Hz and fifteen bands of four semitones (a major third) from 159 Hz to 5080 Hz. Those edges are the
-// default channeliser here (Spread 50 %); every band is a 4-pole band-pass (two cascaded 2-pole stages) whose -3 dB
-// edges sit on the Moog crossover frequencies.
-constexpr float kMakeup = 20.0f;   // overall wet-path gain (set against the test signal, see README)
+// The 1979 Moog 16-channel vocoder (Model 327A / MBVO, designed by Harald Bode) splits the program with a low
+// channel from 50 to 159 Hz and fifteen bands of four semitones (a major third) from 159 Hz to 5080 Hz. Those edges
+// are the default channeliser here (Spread 50 %). Per the Bode 7702 circuit description, the lowest channel is a
+// low-pass filter, and each of the other fifteen is two cascaded 2-pole band-passes with a high stage Q (about
+// 7.8), stagger-tuned about the band centre so the pair covers the 1/3-octave band with steeper skirts than two
+// identical stages. The synthesizer filters correspond exactly to the analyzer filters (same shape and Q).
+constexpr float kMakeup = 17.0f;    // overall wet-path gain (set against the test signal, see README)
 constexpr float kBankTilt = -0.05f; // per-octave band trim above 159 Hz (negative: high bands trimmed)
-constexpr float kBand0Trim = 0.2f; // the wide 50..159 Hz low band sits this far below the 159 Hz band
-constexpr float kSynQScale = 0.8f; // synthesis bands are a little wider than the analysis bands (flatter sum)
-constexpr float kRumbleHz = 45.0f; // 2-pole Butterworth high-pass on the modulator and the wet output
+constexpr float kBand0Trim = 0.35f;  // the 50..159 Hz low-pass channel trim (set for a warm, even sum)
+constexpr float kMoogStageQ = 7.8f; // Bode/Moog 2-pole stage Q (from the Bode 7702 schematic)
+// Two stages at Q 7.8, centres fc/sqrt(d) and fc*sqrt(d), have their -3 dB points on a 1/3-octave band's edges
+// when d = 1.180814 (solved numerically against the exact TPT state-variable response).
+constexpr float kMoogDetune = 1.180814f;
+constexpr float kLpfHz = 159.0f;     // band 0: low-pass cutoff, the top of the Moog 50..159 Hz channel
+constexpr float kLpfK = 1.41421356f; // 1/Q of the 2-pole Butterworth low-pass (Q 0.7071)
+constexpr float kRumbleHz = 45.0f;  // 2-pole Butterworth high-pass on the modulator and the wet output
+alignas(16) constexpr uint32_t kLpfMask[4] = {0xFFFFFFFFu, 0u, 0u, 0u}; // lane 0 of group 0 is the band-0 low-pass
 
 bool presetFromLocation(const clap_plugin_t* p, uint32_t kind, const char* location, const char* key)
 {
@@ -519,7 +528,7 @@ void Vocoder::setRoute(Route& r, int source)
 void Vocoder::updateBankCoefficients(float shift, float spread, float sharp, float tolerance)
 {
     const float fs = static_cast<float>(sampleRate_);
-    // Crossover edges of the Moog 16-channel vocoder: a wide 50..159 Hz low band, then fifteen bands of four
+    // Crossover edges of the Moog 16-channel vocoder: a 50..159 Hz low channel, then fifteen bands of four
     // semitones from 159 Hz to 5080 Hz. kBaseLog[k] is log2(edge[k] / 159).
     static const float kBaseLog[17] = {0.0f,     0.0f,     0.33097f, 0.66440f, 0.99546f, 1.33097f,
                                        1.66440f, 1.99773f, 2.33097f, 2.66440f, 2.99773f, 3.33097f,
@@ -532,50 +541,87 @@ void Vocoder::updateBankCoefficients(float shift, float spread, float sharp, flo
     for (uint32_t k = 1; k < 17; ++k)
         edge[k] = 159.0f * std::exp2(kBaseLog[k] * w);
 
-    // Sharp scales every stage's Q about the Moog channel widths: at 50 % the bands are 1/3 octave with their
-    // -3 dB points on the edges (two cascaded 2-pole stages, Q 2.78 each; band 0 is wide, Q 0.53). 0 % is half
-    // as selective and 100 % twice as selective. Each stage's band-pass output is scaled by 1/Q, so a tone at a
-    // band centre keeps its level as Sharp moves.
+    // Sharp scales the high stage Q about the Moog channel widths: at 50 % Q is 7.8, giving the Moog 1/3-octave
+    // bands; 0 % is half as selective and 100 % twice as selective. Band 0 stays the Moog low-pass.
     const float sharpScale = std::exp2(2.0f * (sharp - 0.5f));
     const float maxF = 0.42f * fs;
     const float shiftOct = shift / 12.0f;
-    const float scatterOct = tolerance * 1.8f / 12.0f;      // +-1.8 semitones at Tolerance 1
+    const float scatterOct = tolerance * 1.8f / 12.0f;       // +-1.8 semitones at Tolerance 1
     const float scatterGain = tolerance * 1.5f * 0.1660964f; // +-1.5 dB at Tolerance 1
+    const float rootD = std::sqrt(kMoogDetune);
+    const float invRootD = 1.0f / rootD;
 
-    for (uint32_t i = 0; i < kBands; ++i)
+    // Band 0: 2-pole Butterworth low-pass at 159 Hz (the Moog 50..159 Hz channel, with the 45 Hz system
+    // high-pass below it). Its second vector stage is parked at maxF as a unity pass-through, so the whole
+    // 16-lane bank keeps one code path; a high-cutoff 2-pole section is flat and nearly phase-free at 159 Hz.
+    {
+        const float fA = std::min(std::max(kLpfHz * std::exp2(kScatterPitchA[0] * scatterOct), 20.0f), maxF);
+        const float gA = std::tan(kPi * fA / fs);
+        bands_.anA1[0] = 1.0f / (1.0f + gA * (gA + kLpfK));
+        bands_.anA2[0] = gA * bands_.anA1[0];
+        bands_.anA3[0] = gA * bands_.anA2[0];
+        const float gTop = std::tan(kPi * maxF / fs);
+        bands_.anB1[0] = 1.0f / (1.0f + gTop * (gTop + kLpfK));
+        bands_.anB2[0] = gTop * bands_.anB1[0];
+        bands_.anB3[0] = gTop * bands_.anB2[0];
+        const float fS = std::min(std::max(kLpfHz * std::exp2(shiftOct + kScatterPitchS[0] * scatterOct), 20.0f),
+                                  maxF);
+        const float gS = std::tan(kPi * fS / fs);
+        bands_.syA1[0] = 1.0f / (1.0f + gS * (gS + kLpfK));
+        bands_.syA2[0] = gS * bands_.syA1[0];
+        bands_.syA3[0] = gS * bands_.syA2[0];
+        bands_.syB1[0] = bands_.anB1[0];
+        bands_.syB2[0] = bands_.anB2[0];
+        bands_.syB3[0] = bands_.anB3[0];
+        bands_.qInv[0] = 1.0f; // low-pass stages have unity pass-band gain
+        bands_.gain[0] = kMakeup * kBand0Trim * std::exp2(kScatterGain[0] * scatterGain);
+    }
+
+    for (uint32_t i = 1; i < kBands; ++i)
     {
         const float lo = edge[i], hi = edge[i + 1];
         const float fc = std::sqrt(lo * hi);
-        const float ratio = hi / lo;
-        // For two identical 2-pole band-passes the combined -3 dB point sits at x = (R - 1)/sqrt(R) from the
-        // centre on the frequency-difference axis, and each stage needs Q * x = sqrt(sqrt(2) - 1) = 0.6436.
-        const float qsBase = 0.64359425f * std::sqrt(ratio) / (ratio - 1.0f);
-        const float qs = qsBase * sharpScale;
-        const float k = 1.0f / qs;
-        bands_.qInv[i] = k; // each 2-pole analysis stage's band output is scaled by k: unit peak gain, any Q
-        const float qsS = qs * kSynQScale; // synthesis bands a little wider: a flatter recombined sum
-        const float kS = 1.0f / qsS;
-        bands_.syQInv[i] = kS;
         const float baseOct = std::log2(fc / 159.0f);
-        const float fA = std::min(std::max(fc * std::exp2(kScatterPitchA[i] * scatterOct), 20.0f), maxF);
-        const float gA = std::tan(kPi * fA / fs);
-        bands_.anA1[i] = 1.0f / (1.0f + gA * (gA + k));
-        bands_.anA2[i] = gA * bands_.anA1[i];
-        bands_.anA3[i] = gA * bands_.anA2[i];
-        const float fS = std::min(std::max(fc * std::exp2(shiftOct + kScatterPitchS[i] * scatterOct), 20.0f), maxF);
-        const float gS = std::tan(kPi * fS / fs);
-        bands_.syA1[i] = 1.0f / (1.0f + gS * (gS + kS));
-        bands_.syA2[i] = gS * bands_.syA1[i];
-        bands_.syA3[i] = gS * bands_.syA2[i];
-        // Alternate the polarity of neighbouring synthesis bands: at a shared crossover the 4-pole band-passes
-        // are 180 degrees apart, so flipping every other one puts them in phase and removes the comb notch
-        // that a same-polarity sum would have at every band edge.
+        // Stage Q and stagger. With stage Q = 7.8 and detune d = 1.180814 the pair's -3 dB points sit on the
+        // 1/3-octave band edges. The cascade's peak gain (raw stage output peak Q each) is Q^2 / (1 + (Q*x)^2),
+        // x = sqrt(d) - 1/sqrt(d); scale each stage by its inverse square root for unit peak gain.
+        const float qs = kMoogStageQ * sharpScale;
+        const float k = 1.0f / qs;
+        const float qx = qs * (rootD - invRootD);
+        const float rawPeak = (qs * qs) / (1.0f + qx * qx);
+        const float kv = 1.0f / std::sqrt(rawPeak);
+        bands_.qInv[i] = kv;
+        // Analyzer: two stagger-tuned 2-pole band-passes around the scattered band centre.
+        const float fcA = fc * std::exp2(kScatterPitchA[i] * scatterOct);
+        const float fA1 = std::min(std::max(fcA * invRootD, 20.0f), maxF);
+        const float fA2 = std::min(std::max(fcA * rootD, 20.0f), maxF);
+        const float gA1 = std::tan(kPi * fA1 / fs);
+        bands_.anA1[i] = 1.0f / (1.0f + gA1 * (gA1 + k));
+        bands_.anA2[i] = gA1 * bands_.anA1[i];
+        bands_.anA3[i] = gA1 * bands_.anA2[i];
+        const float gA2 = std::tan(kPi * fA2 / fs);
+        bands_.anB1[i] = 1.0f / (1.0f + gA2 * (gA2 + k));
+        bands_.anB2[i] = gA2 * bands_.anB1[i];
+        bands_.anB3[i] = gA2 * bands_.anB2[i];
+        // Synthesizer: exactly corresponding filters, shifted by Shift (plus its own scatter).
+        const float fcS = fc * std::exp2(shiftOct + kScatterPitchS[i] * scatterOct);
+        const float fS1 = std::min(std::max(fcS * invRootD, 20.0f), maxF);
+        const float fS2 = std::min(std::max(fcS * rootD, 20.0f), maxF);
+        const float gS1 = std::tan(kPi * fS1 / fs);
+        bands_.syA1[i] = 1.0f / (1.0f + gS1 * (gS1 + k));
+        bands_.syA2[i] = gS1 * bands_.syA1[i];
+        bands_.syA3[i] = gS1 * bands_.syA2[i];
+        const float gS2 = std::tan(kPi * fS2 / fs);
+        bands_.syB1[i] = 1.0f / (1.0f + gS2 * (gS2 + k));
+        bands_.syB2[i] = gS2 * bands_.syB1[i];
+        bands_.syB3[i] = gS2 * bands_.syB2[i];
+        // Alternate the polarity of neighbouring synthesis bands: the band-passes are 180 degrees apart at a
+        // shared crossover, so flipping every other one puts them in phase and removes the comb notch.
         const float polarity = (i & 1u) ? -1.0f : 1.0f;
-        const float tilt = i == 0 ? kBand0Trim : std::exp2(kBankTilt * baseOct);
+        const float tilt = std::exp2(kBankTilt * baseOct);
         bands_.gain[i] = polarity * kMakeup * tilt * std::exp2(kScatterGain[i] * scatterGain);
     }
 }
-
 void Vocoder::updateVoiceTuning(float cutoff, float resonance)
 {
     const float fs = 2.0f * static_cast<float>(sampleRate_); // the voice runs oversampled 2x
@@ -688,94 +734,154 @@ void Vocoder::processSegment(const float* mod, const float* carrier, float* wet,
     const float32x4_t relv = vdupq_n_f32(relCoef_);
     const float32x4_t smv = vdupq_n_f32(smCoef_);
     const float32x4_t sm2v = vdupq_n_f32(sm2Coef_);
-    const float32x4_t two = vdupq_n_f32(2.0f);
+    const uint32x4_t zeroMask = vdupq_n_u32(0u);
+    const uint32x4_t lpfMask = vld1q_u32(kLpfMask);
     const bool hold = hold_;
+
+    // Two loop bodies: group 0's lane 0 is the band-0 low-pass (output v2 selected with a lane mask), while
+    // groups 1..3 are all band-pass (output v1, one scalar stage gain). Keeping them separate lets the three
+    // band-pass-only groups avoid the mask and gain registers and the two selects per sample.
+    auto runAnalysisFilter = [&](auto lpfTag, uint32_t b)
+    {
+        constexpr bool LPF = decltype(lpfTag)::value;
+        const float32x4_t a1 = vld1q_f32(&bands_.anA1[b]);
+        const float32x4_t a2 = vld1q_f32(&bands_.anA2[b]);
+        const float32x4_t a3 = vld1q_f32(&bands_.anA3[b]);
+        const float32x4_t b1 = vld1q_f32(&bands_.anB1[b]);
+        const float32x4_t b2 = vld1q_f32(&bands_.anB2[b]);
+        const float32x4_t b3 = vld1q_f32(&bands_.anB3[b]);
+        const float qInvS = bands_.qInv[b];
+        const float32x4_t kv = LPF ? vld1q_f32(&bands_.qInv[b]) : vdupq_n_f32(0.0f);
+        const uint32x4_t sel = LPF ? lpfMask : zeroMask;
+        float32x4_t p1 = vld1q_f32(&bands_.an1S1[b]);
+        float32x4_t p2 = vld1q_f32(&bands_.an1S2[b]);
+        float32x4_t q1 = vld1q_f32(&bands_.anS1[b]);
+        float32x4_t q2 = vld1q_f32(&bands_.anS2[b]);
+        for (uint32_t k = 0; k < n; ++k)
+        {
+            const float32x4_t x = vdupq_n_f32(mod[k]);
+            float32x4_t v3 = vsubq_f32(x, p2);
+            float32x4_t v1 = vaddq_f32(vmulq_f32(a1, p1), vmulq_f32(a2, v3));
+            float32x4_t v2 = vaddq_f32(vaddq_f32(p2, vmulq_f32(a2, p1)), vmulq_f32(a3, v3));
+            p1 = vsubq_f32(vaddq_f32(v1, v1), p1);
+            p2 = vsubq_f32(vaddq_f32(v2, v2), p2);
+            float32x4_t o1;
+            if constexpr (LPF)
+                o1 = vmulq_f32(vbslq_f32(sel, v2, v1), kv);
+            else
+                o1 = vmulq_n_f32(v1, qInvS);
+            v3 = vsubq_f32(o1, q2);
+            v1 = vaddq_f32(vmulq_f32(b1, q1), vmulq_f32(b2, v3));
+            v2 = vaddq_f32(vaddq_f32(q2, vmulq_f32(b2, q1)), vmulq_f32(b3, v3));
+            q1 = vsubq_f32(vaddq_f32(v1, v1), q1);
+            q2 = vsubq_f32(vaddq_f32(v2, v2), q2);
+            float32x4_t band;
+            if constexpr (LPF)
+                band = vmulq_f32(vbslq_f32(sel, v2, v1), kv);
+            else
+                band = vmulq_n_f32(v1, qInvS);
+            vst1q_f32(&envScratch_[k][b], band);
+        }
+        vst1q_f32(&bands_.an1S1[b], p1);
+        vst1q_f32(&bands_.an1S2[b], p2);
+        vst1q_f32(&bands_.anS1[b], q1);
+        vst1q_f32(&bands_.anS2[b], q2);
+    };
+
+    // Envelope followers run as their own pass per group: the filter loop above then needs no follower state
+    // or constants in registers, which removes the register spills the combined loop had.
+    auto runFollowers = [&](uint32_t b)
+    {
+        float32x4_t sm2 = vld1q_f32(&bands_.sm2[b]);
+        const float32x4_t gg = vld1q_f32(&bands_.gain[b]);
+        if (hold)
+        {
+            for (uint32_t k = 0; k < n; ++k)
+                vst1q_f32(&envScratch_[k][b], vmulq_f32(sm2, gg));
+            return;
+        }
+        float32x4_t env = vld1q_f32(&bands_.env[b]);
+        float32x4_t sm = vld1q_f32(&bands_.sm[b]);
+        for (uint32_t k = 0; k < n; ++k)
+        {
+            const float32x4_t r = vabsq_f32(vld1q_f32(&envScratch_[k][b]));
+            // env and r are both non-negative, so their IEEE bit patterns order like the floats:
+            // an unsigned integer compare gives the one-instruction NEON mask.
+            const uint32x4_t gt = vcgtq_u32(vreinterpretq_u32_f32(r), vreinterpretq_u32_f32(env));
+            const float32x4_t c = vbslq_f32(gt, attv, relv);
+            env = vmlaq_f32(env, c, vsubq_f32(r, env));
+            // Fixed 2 ms pole, then a fixed 1 ms pole: trims the rectifier's ripple so the band gain is smooth.
+            sm = vmlaq_f32(sm, smv, vsubq_f32(env, sm));
+            sm2 = vmlaq_f32(sm2, sm2v, vsubq_f32(sm, sm2));
+            vst1q_f32(&envScratch_[k][b], vmulq_f32(sm2, gg));
+        }
+        vst1q_f32(&bands_.env[b], env);
+        vst1q_f32(&bands_.sm[b], sm);
+        vst1q_f32(&bands_.sm2[b], sm2);
+    };
+
+    auto runSynthesis = [&](auto lpfTag, uint32_t b)
+    {
+        constexpr bool LPF = decltype(lpfTag)::value;
+        const float32x4_t a1 = vld1q_f32(&bands_.syA1[b]);
+        const float32x4_t a2 = vld1q_f32(&bands_.syA2[b]);
+        const float32x4_t a3 = vld1q_f32(&bands_.syA3[b]);
+        const float32x4_t b1 = vld1q_f32(&bands_.syB1[b]);
+        const float32x4_t b2 = vld1q_f32(&bands_.syB2[b]);
+        const float32x4_t b3 = vld1q_f32(&bands_.syB3[b]);
+        const float qInvS = bands_.qInv[b];
+        const float32x4_t kv = LPF ? vld1q_f32(&bands_.qInv[b]) : vdupq_n_f32(0.0f);
+        const uint32x4_t sel = LPF ? lpfMask : zeroMask;
+        float32x4_t p1 = vld1q_f32(&bands_.sy1S1[b]);
+        float32x4_t p2 = vld1q_f32(&bands_.sy1S2[b]);
+        float32x4_t q1 = vld1q_f32(&bands_.syS1[b]);
+        float32x4_t q2 = vld1q_f32(&bands_.syS2[b]);
+        for (uint32_t k = 0; k < n; ++k)
+        {
+            const float32x4_t y = vdupq_n_f32(carrier[k]);
+            float32x4_t v3 = vsubq_f32(y, p2);
+            float32x4_t v1 = vaddq_f32(vmulq_f32(a1, p1), vmulq_f32(a2, v3));
+            float32x4_t v2 = vaddq_f32(vaddq_f32(p2, vmulq_f32(a2, p1)), vmulq_f32(a3, v3));
+            p1 = vsubq_f32(vaddq_f32(v1, v1), p1);
+            p2 = vsubq_f32(vaddq_f32(v2, v2), p2);
+            float32x4_t o1;
+            if constexpr (LPF)
+                o1 = vmulq_f32(vbslq_f32(sel, v2, v1), kv);
+            else
+                o1 = vmulq_n_f32(v1, qInvS);
+            v3 = vsubq_f32(o1, q2);
+            v1 = vaddq_f32(vmulq_f32(b1, q1), vmulq_f32(b2, v3));
+            v2 = vaddq_f32(vaddq_f32(q2, vmulq_f32(b2, q1)), vmulq_f32(b3, v3));
+            q1 = vsubq_f32(vaddq_f32(v1, v1), q1);
+            q2 = vsubq_f32(vaddq_f32(v2, v2), q2);
+            float32x4_t band;
+            if constexpr (LPF)
+                band = vmulq_f32(vbslq_f32(sel, v2, v1), kv);
+            else
+                band = vmulq_n_f32(v1, qInvS);
+            // Overwrite this group's envelope scratch with its four band contributions; the 16 contributions
+            // are summed once after all four groups (one horizontal reduction per frame instead of four).
+            vst1q_f32(&envScratch_[k][b], vmulq_f32(band, vld1q_f32(&envScratch_[k][b])));
+        }
+        vst1q_f32(&bands_.sy1S1[b], p1);
+        vst1q_f32(&bands_.sy1S2[b], p2);
+        vst1q_f32(&bands_.syS1[b], q1);
+        vst1q_f32(&bands_.syS2[b], q2);
+    };
+
     for (uint32_t b = 0; b < kBands; b += 4)
     {
-        // ---- analysis: two cascaded 2-pole band-passes per band (4-pole bands, -3 dB on the Moog edges) ----
+        if (b == 0)
         {
-            const float32x4_t a1 = vld1q_f32(&bands_.anA1[b]);
-            const float32x4_t a2 = vld1q_f32(&bands_.anA2[b]);
-            const float32x4_t a3 = vld1q_f32(&bands_.anA3[b]);
-            const float32x4_t kv = vld1q_f32(&bands_.qInv[b]);
-            float32x4_t p1 = vld1q_f32(&bands_.an1S1[b]);
-            float32x4_t p2 = vld1q_f32(&bands_.an1S2[b]);
-            float32x4_t q1 = vld1q_f32(&bands_.anS1[b]);
-            float32x4_t q2 = vld1q_f32(&bands_.anS2[b]);
-            float32x4_t env = vld1q_f32(&bands_.env[b]);
-            float32x4_t sm = vld1q_f32(&bands_.sm[b]);
-            float32x4_t sm2 = vld1q_f32(&bands_.sm2[b]);
-            const float32x4_t gg = vld1q_f32(&bands_.gain[b]);
-            for (uint32_t k = 0; k < n; ++k)
-            {
-                const float32x4_t x = vdupq_n_f32(mod[k]);
-                float32x4_t v3 = vsubq_f32(x, p2);
-                float32x4_t v1 = vaddq_f32(vmulq_f32(a1, p1), vmulq_f32(a2, v3));
-                float32x4_t v2 = vaddq_f32(vaddq_f32(p2, vmulq_f32(a2, p1)), vmulq_f32(a3, v3));
-                p1 = vsubq_f32(vmulq_f32(two, v1), p1);
-                p2 = vsubq_f32(vmulq_f32(two, v2), p2);
-                v1 = vmulq_f32(v1, kv); // unit peak gain into stage 2
-                v3 = vsubq_f32(v1, q2);
-                v1 = vaddq_f32(vmulq_f32(a1, q1), vmulq_f32(a2, v3));
-                v2 = vaddq_f32(vaddq_f32(q2, vmulq_f32(a2, q1)), vmulq_f32(a3, v3));
-                q1 = vsubq_f32(vmulq_f32(two, v1), q1);
-                q2 = vsubq_f32(vmulq_f32(two, v2), q2);
-                const float32x4_t band = vmulq_f32(v1, kv); // unit peak gain band output
-                if (! hold)
-                {
-                    // env and r are both non-negative, so their IEEE bit patterns order like the floats:
-                    // an unsigned integer compare gives the one-instruction NEON mask.
-                    const float32x4_t r = vabsq_f32(band);
-                    const uint32x4_t gt = vcgtq_u32(vreinterpretq_u32_f32(r), vreinterpretq_u32_f32(env));
-                    const float32x4_t c = vbslq_f32(gt, attv, relv);
-                    env = vmlaq_f32(env, c, vsubq_f32(r, env));
-                    // Fixed 2 ms pole, then a fixed 1 ms pole: trims the rectifier's ripple so the band gain is smooth.
-                    sm = vmlaq_f32(sm, smv, vsubq_f32(env, sm));
-                    sm2 = vmlaq_f32(sm2, sm2v, vsubq_f32(sm, sm2));
-                }
-                vst1q_f32(&envScratch_[k][b], vmulq_f32(sm2, gg));
-            }
-            vst1q_f32(&bands_.an1S1[b], p1);
-            vst1q_f32(&bands_.an1S2[b], p2);
-            vst1q_f32(&bands_.anS1[b], q1);
-            vst1q_f32(&bands_.anS2[b], q2);
-            vst1q_f32(&bands_.env[b], env);
-            vst1q_f32(&bands_.sm[b], sm);
-            vst1q_f32(&bands_.sm2[b], sm2);
+            runAnalysisFilter(std::true_type{}, b);
+            runFollowers(b);
+            runSynthesis(std::true_type{}, b);
         }
-        // ---- synthesis: the same 4-pole band-pass on the carrier, multiplied by the band gain ----
+        else
         {
-            const float32x4_t a1 = vld1q_f32(&bands_.syA1[b]);
-            const float32x4_t a2 = vld1q_f32(&bands_.syA2[b]);
-            const float32x4_t a3 = vld1q_f32(&bands_.syA3[b]);
-            const float32x4_t kv = vld1q_f32(&bands_.syQInv[b]);
-            float32x4_t p1 = vld1q_f32(&bands_.sy1S1[b]);
-            float32x4_t p2 = vld1q_f32(&bands_.sy1S2[b]);
-            float32x4_t q1 = vld1q_f32(&bands_.syS1[b]);
-            float32x4_t q2 = vld1q_f32(&bands_.syS2[b]);
-            for (uint32_t k = 0; k < n; ++k)
-            {
-                const float32x4_t y = vdupq_n_f32(carrier[k]);
-                float32x4_t v3 = vsubq_f32(y, p2);
-                float32x4_t v1 = vaddq_f32(vmulq_f32(a1, p1), vmulq_f32(a2, v3));
-                float32x4_t v2 = vaddq_f32(vaddq_f32(p2, vmulq_f32(a2, p1)), vmulq_f32(a3, v3));
-                p1 = vsubq_f32(vmulq_f32(two, v1), p1);
-                p2 = vsubq_f32(vmulq_f32(two, v2), p2);
-                v1 = vmulq_f32(v1, kv);
-                v3 = vsubq_f32(v1, q2);
-                v1 = vaddq_f32(vmulq_f32(a1, q1), vmulq_f32(a2, v3));
-                v2 = vaddq_f32(vaddq_f32(q2, vmulq_f32(a2, q1)), vmulq_f32(a3, v3));
-                q1 = vsubq_f32(vmulq_f32(two, v1), q1);
-                q2 = vsubq_f32(vmulq_f32(two, v2), q2);
-                // Overwrite this group's envelope scratch with its four band contributions; the 16
-                // contributions are summed once after all four groups (one horizontal reduction per frame
-                // instead of four).
-                vst1q_f32(&envScratch_[k][b], vmulq_f32(vmulq_f32(v1, kv), vld1q_f32(&envScratch_[k][b])));
-            }
-            vst1q_f32(&bands_.sy1S1[b], p1);
-            vst1q_f32(&bands_.sy1S2[b], p2);
-            vst1q_f32(&bands_.syS1[b], q1);
-            vst1q_f32(&bands_.syS2[b], q2);
+            runAnalysisFilter(std::false_type{}, b);
+            runFollowers(b);
+            runSynthesis(std::false_type{}, b);
         }
     }
     for (uint32_t k = 0; k < n; ++k)
@@ -787,6 +893,7 @@ void Vocoder::processSegment(const float* mod, const float* carrier, float* wet,
         sum2 = vpadd_f32(sum2, sum2);
         wet[k] = vget_lane_f32(sum2, 0);
     }
+
 #else
     for (uint32_t k = 0; k < n; ++k)
         wet[k] = 0.0f;
@@ -794,13 +901,15 @@ void Vocoder::processSegment(const float* mod, const float* carrier, float* wet,
     for (uint32_t i = 0; i < kBands; ++i)
     {
         const float a1 = bands_.anA1[i], a2 = bands_.anA2[i], a3 = bands_.anA3[i];
+        const float b1 = bands_.anB1[i], b2 = bands_.anB2[i], b3 = bands_.anB3[i];
         const float sa1 = bands_.syA1[i], sa2 = bands_.syA2[i], sa3 = bands_.syA3[i];
+        const float sb1 = bands_.syB1[i], sb2 = bands_.syB2[i], sb3 = bands_.syB3[i];
         float p1 = bands_.an1S1[i], p2 = bands_.an1S2[i], q1 = bands_.anS1[i], q2 = bands_.anS2[i];
         float t1 = bands_.sy1S1[i], t2 = bands_.sy1S2[i], u1 = bands_.syS1[i], u2 = bands_.syS2[i];
         float env = bands_.env[i], sm = bands_.sm[i], sm2 = bands_.sm2[i];
         const float g = bands_.gain[i];
         const float kv = bands_.qInv[i];
-        const float kvS = bands_.syQInv[i];
+        const bool lpf = (i == 0);
         for (uint32_t k = 0; k < n; ++k)
         {
             const float x = mod[k];
@@ -809,15 +918,15 @@ void Vocoder::processSegment(const float* mod, const float* carrier, float* wet,
             float v2 = p2 + a2 * p1 + a3 * v3;
             p1 = 2.0f * v1 - p1;
             p2 = 2.0f * v2 - p2;
-            v1 *= kv;
-            v3 = v1 - q2;
-            const float w1 = a1 * q1 + a2 * v3;
-            const float w2 = q2 + a2 * q1 + a3 * v3;
+            const float o1 = (lpf ? v2 : v1) * kv;
+            v3 = o1 - q2;
+            const float w1 = b1 * q1 + b2 * v3;
+            const float w2 = q2 + b2 * q1 + b3 * v3;
             q1 = 2.0f * w1 - q1;
             q2 = 2.0f * w2 - q2;
             if (! hold)
             {
-                const float band = w1 * kv;
+                const float band = (lpf ? w2 : w1) * kv;
                 const float r = band < 0.0f ? -band : band;
                 const float c = r > env ? attCoef_ : relCoef_;
                 env += c * (r - env);
@@ -826,17 +935,18 @@ void Vocoder::processSegment(const float* mod, const float* carrier, float* wet,
             }
             const float y = carrier[k];
             v3 = y - t2;
-            float c1 = sa1 * t1 + sa2 * v3;
+            const float c1 = sa1 * t1 + sa2 * v3;
             const float c2 = t2 + sa2 * t1 + sa3 * v3;
             t1 = 2.0f * c1 - t1;
             t2 = 2.0f * c2 - t2;
-            c1 *= kvS;
-            v3 = c1 - u2;
-            const float d1 = sa1 * u1 + sa2 * v3;
-            const float d2 = u2 + sa2 * u1 + sa3 * v3;
+            const float s1o = (lpf ? c2 : c1) * kv;
+            v3 = s1o - u2;
+            const float d1 = sb1 * u1 + sb2 * v3;
+            const float d2 = u2 + sb2 * u1 + sb3 * v3;
             u1 = 2.0f * d1 - u1;
             u2 = 2.0f * d2 - u2;
-            wet[k] += (d1 * kvS) * sm2 * g;
+            const float syo = (lpf ? d2 : d1) * kv;
+            wet[k] += syo * sm2 * g;
         }
         bands_.an1S1[i] = p1;
         bands_.an1S2[i] = p2;
@@ -852,7 +962,6 @@ void Vocoder::processSegment(const float* mod, const float* carrier, float* wet,
     }
 #endif
 }
-
 // ---- One span between events ------------------------------------------------------------------------------------
 
 void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const float* inR, const float* auxL,
