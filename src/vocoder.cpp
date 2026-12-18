@@ -236,7 +236,7 @@ static_assert(Vocoder::kBands == 16, "the scatter tables list sixteen bands");
 // identical stages. The synthesizer filters correspond exactly to the analyzer filters (same shape and Q).
 constexpr float kMakeup = 17.0f;    // overall wet-path gain (set against the test signal, see README)
 constexpr float kBankTilt = -0.05f; // per-octave band trim above 159 Hz (negative: high bands trimmed)
-constexpr float kBand0Trim = 0.35f;  // the 50..159 Hz low-pass channel trim (set for a warm, even sum)
+constexpr float kBand0Trim = 0.40f;  // the 50..159 Hz low-pass channel trim (set for a warm, even sum)
 constexpr float kMoogStageQ = 7.8f; // Bode/Moog 2-pole stage Q (from the Bode 7702 schematic)
 // Two stages at Q 7.8, centres fc/sqrt(d) and fc*sqrt(d), have their -3 dB points on a 1/3-octave band's edges
 // when d = 1.180814 (solved numerically against the exact TPT state-variable response).
