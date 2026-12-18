@@ -716,7 +716,7 @@ void testMeta()
 
     // Presets: all eight load, an unknown key is refused.
     for (const char* key : {"classic-16", "shortwave-77", "deep-oracle", "whisper-line", "tape-choir", "arcade-robot",
-                            "track-carrier", "send-split", "chorale-5", "future-16"})
+                            "track-carrier", "send-split", "chorale-5", "future-16", "vf11-11"})
         check(in.preset(key), key);
     check(! in.preset("no-such-preset"), "unknown preset refused");
     check(in.preset("classic-16") && std::fabs(in.value(3) - 0.0) < 1e-9, "preset resets Shift");
@@ -1110,6 +1110,118 @@ void testFutureMode()
         const Run r = render(in, sc);
         in.deactivate();
         check(maxDiff(r, open) > 1e-3, "Retro and Future sound different");
+    }
+
+    // VF11 mode (rev 19): MAM VF-11-style 11-band crossover voicing on the Future engine.
+    {
+        auto runMode = [&](int mode, double freq, double amp) {
+            Instance in;
+            in.set(30, mode);
+            in.set(29, 0.35);
+            in.set(10, 0.4);
+            in.set(22, 0.0);
+            in.set(15, 1.0);
+            in.set(16, 0.0);
+            in.activate();
+            Spec sc;
+            sc.frames = 44100;
+            sc.sig = [=](uint64_t n, int, int port) {
+                if (port != 0)
+                    return 0.0f;
+                const double t = static_cast<double>(n) / 44100.0;
+                return static_cast<float>(amp * std::sin(6.283185307179586 * freq * t));
+            };
+            const Run r = render(in, sc);
+            in.deactivate();
+            return r;
+        };
+        const Run vfVoiced = runMode(2, 220.0, 0.3);
+        const Run futVoiced = runMode(1, 220.0, 0.3);
+        std::printf("   vf11: voiced RMS %.4f (Future %.4f)\n", rmsOf(vfVoiced, 11025, 44100),
+                    rmsOf(futVoiced, 11025, 44100));
+        check(rmsOf(vfVoiced, 11025, 44100) > 0.005, "VF11 mode sounds on a voiced modulator");
+        check(maxDiff(vfVoiced, futVoiced) > 1e-3, "VF11 sounds different from Future");
+        // Darker top: with a white-noise modulator, the 3.2-5.08 kHz share of total power must be
+        // lower in VF11 (rolled-off top trims; the 220 Hz sine probe above only reads leakage,
+        // including the VF11 Filter-offset carrier bleed, which is hardware-correct).
+        auto noiseRun = [&](int mode) {
+            Instance in;
+            in.set(30, mode);
+            in.set(29, 0.35);
+            in.set(10, 0.4);
+            in.set(22, 0.0);
+            in.set(15, 1.0);
+            in.set(16, 0.0);
+            in.activate();
+            Spec sc;
+            sc.frames = 44100;
+            sc.sig = [](uint64_t n, int, int port) {
+                if (port != 0)
+                    return 0.0f;
+                uint64_t x = n * 0x9E3779B97F4A7C15ull + 12345;
+                x ^= x >> 31;
+                x *= 0x94D049BB133111EBull;
+                x ^= x >> 29;
+                return static_cast<float>(0.25 * (static_cast<double>(x >> 11) / 9007199254740992.0 * 2 - 1));
+            };
+            const Run r = render(in, sc);
+            in.deactivate();
+            return r;
+        };
+        auto topShare = [](const Run& r) {
+            const double hi = goertzel(r.l, 11025, 22050, 3592.0) + goertzel(r.l, 11025, 22050, 4526.0);
+            const double tot = rmsOf(r, 11025, 44100);
+            return hi / (tot * tot * 22050.0 + 1e-12);
+        };
+        const double vfShare = topShare(noiseRun(2)), futShare = topShare(noiseRun(1));
+        std::printf("   vf11 top share: %.3e (Future %.3e)\n", vfShare, futShare);
+        check(vfShare < 0.7 * futShare, "VF11 top end is darker than Future");
+        // VUD: an 8 kHz (unvoiced) modulator must produce broadband noise energy in VF11 -
+        // measured as total RMS minus the coherent 8 kHz tone energy, must exceed Future's.
+        const Run vf8k = runMode(2, 8000.0, 0.3);
+        const Run fut8k = runMode(1, 8000.0, 0.3);
+        auto noiseFloor = [](const Run& r) {
+            const double tone = goertzel(r.l, 11025, 22050, 8000.0);
+            const double tot = rmsOf(r, 11025, 44100);
+            return tot * tot - 2.0 * tone * tone / 22050.0; // tone power removed, approx
+        };
+        const double vfNoise = noiseFloor(vf8k), futNoise = noiseFloor(fut8k);
+        std::printf("   vf11 vud: noise power %.3e (Future %.3e)\n", vfNoise, futNoise);
+        check(vfNoise > 4.0 * futNoise, "VF11 VUD adds noise on unvoiced modulators");
+        // Block-split invariance in VF11 mode (the linking must not read previous-segment state):
+        // 1-frame and 64-frame renders of the same patch must be bit-identical.
+        {
+            auto renderBlocks = [&](std::vector<uint32_t> blocks) {
+                Instance in;
+                in.set(30, 2);
+                in.set(29, 0.35);
+                in.set(10, 0.4);
+                in.set(22, 0.0);
+                in.activate();
+                Spec sc;
+                sc.frames = 22050;
+                sc.blocks = std::move(blocks);
+                sc.sig = [](uint64_t n, int, int port) {
+                    if (port != 0)
+                        return 0.0f;
+                    const double t = static_cast<double>(n) / 44100.0;
+                    uint64_t x = n * 0x9E3779B97F4A7C15ull + 7;
+                    x ^= x >> 31;
+                    x *= 0x94D049BB133111EBull;
+                    x ^= x >> 29;
+                    return static_cast<float>(0.25 * std::sin(6.283185307179586 * 220.0 * t) +
+                                              0.08 * (static_cast<double>(x >> 11) / 9007199254740992.0 * 2 - 1));
+                };
+                const Run r = render(in, sc);
+                in.deactivate();
+                return r;
+            };
+            const Run a = renderBlocks({});
+            const Run b = renderBlocks({1});
+            const Run c = renderBlocks({13, 64, 7, 41, 1, 29, 64, 3});
+            check(maxDiff(a, b) == 0.0, "VF11 1-frame blocks bit-identical");
+            check(maxDiff(a, c) == 0.0, "VF11 random blocks bit-identical");
+        }
     }
 }
 
@@ -1849,7 +1961,7 @@ void testLevels()
     // Demo 3: every bundled preset, 1.6 s each.
     {
         const char* keys[] = {"classic-16", "shortwave-77", "deep-oracle", "whisper-line",
-                              "tape-choir", "arcade-robot", "track-carrier", "send-split", "chorale-5", "future-16"};
+                              "tape-choir", "arcade-robot", "track-carrier", "send-split", "chorale-5", "future-16", "vf11-11"};
         std::vector<float> ml, mr;
         for (const char* key : keys)
         {

@@ -152,7 +152,7 @@ bool voiceNoteFromText(const char* t, double* out)
     return true;
 }
 
-const char* const kModeNames[] = {"Retro", "Future"};
+const char* const kModeNames[] = {"Retro", "Future", "VF11"};
 void modeText(double v, char* out, uint32_t size)
 {
     choiceText(kModeNames, v, out, size);
@@ -225,7 +225,7 @@ const ParamInfo kVocoderParams[kParamCount] = {
     {kNote4, "Note 4", 0, 84, 0, kAuto | CLAP_PARAM_IS_STEPPED, voiceNoteText, voiceNoteFromText},
     {kNote5, "Note 5", 0, 84, 0, kAuto | CLAP_PARAM_IS_STEPPED, voiceNoteText, voiceNoteFromText},
     {kGate, "Gate", 0, 1, 0.18, kAuto, units::percentText, units::percentFromText},
-    {kMode, "Mode", 0, 1, 0, kChoice, modeText, modeFromText},
+    {kMode, "Mode", 0, 2, 0, kChoice, modeText, modeFromText},
 };
 
 const RemotePage kVocoderPages[] = {
@@ -234,7 +234,7 @@ const RemotePage kVocoderPages[] = {
     {"Voice", {kWave, kNote, kFine, kCutoff, kResonance, kGlide, kNone, kNone}},
     {"Output", {kLevel, kDrive, kTone, kGain, kTolerance, kBalance, kNone, kNone}},
     {"Chord", {kNote2, kNote3, kNote4, kNote5, kNone, kNone, kNone, kNone}},
-    {"Future", {kMode, kGate, kNone, kNone, kNone, kNone, kNone, kNone}},
+    {"Engine", {kMode, kGate, kNone, kNone, kNone, kNone, kNone, kNone}},
 };
 
 const char* const kVocoderFeatures[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_STEREO,
@@ -469,8 +469,15 @@ void Vocoder::clearFilters()
     hissGate_ = 0.0f;
     sibEnvCtrl_ = 0.0f;
     for (uint32_t i = 0; i < kBands; ++i)
+    {
         fGate_[i] = 0.0f;
+        fTgt_[i] = 0.0f;
+        fCoef_[i] = 0.0f;
+    }
     futHighsGain_ = 1.0f;
+    vf11NoiseFilt_ = 0.0f;
+    vf11NoiseState_ = 0x2545F491u;
+    vf11Unvoiced_ = 0.0f;
     pinkB0_ = pinkB1_ = pinkB2_ = 0.0f;
 }
 
@@ -857,7 +864,7 @@ void Vocoder::controlTick()
         const float f = 440.0f * std::exp2((pitch - 69.0f) / 12.0f);
         voiceInc_[0] = std::min(std::max(f / static_cast<float>(sampleRate_), 1.0e-5f), 0.45f);
     }
-    if (engineMode_ == 1 || voiceCount_ > 1 || pitch2T_.value() > 0.5f || pitch3T_.value() > 0.5f ||
+    if (engineMode_ != 0 || voiceCount_ > 1 || pitch2T_.value() > 0.5f || pitch3T_.value() > 0.5f ||
         pitch4T_.value() > 0.5f || pitch5T_.value() > 0.5f || !pitch2T_.settled() || !pitch3T_.settled() ||
         !pitch4T_.settled() || !pitch5T_.settled())
         updateChordNotes(pitch);
@@ -1592,29 +1599,28 @@ void Vocoder::renderSpanFuture(uint32_t from, uint32_t to, const float* inL, con
         {
             controlTick();
             tickCountdown_ = kControlFrames;
+            // Per-tick envelope targets + highs/VUD levels, from the previous tick's band powers:
+            // tick-aligned only, so host block splits cannot change the result. The highs pole
+            // coefficient is the constant for one 16-frame tick at the 37-frame time constant
+            // (1 - exp(-16*0.02696) = 0.3506; no libm on the audio thread).
+            updateFutureTargets();
+            {
+                float total = 0.0f, high = 0.0f;
+                for (uint32_t b = 0; b < kBands; ++b)
+                {
+                    total += bands_.env[b];
+                    if (b >= 11)
+                        high += bands_.env[b];
+                }
+                float target = (high / (total + 1e-9f) - 0.30f) * (1.0f / 0.15f);
+                target = target < 0.0f ? 0.0f : (target > 1.0f ? 1.0f : target);
+                target = target * target * (3.0f - 2.0f * target);
+                futHighsGain_ += 0.3506f * ((0.15f + 0.85f * target) - futHighsGain_);
+                if (engineMode_ == 2)
+                    vf11Unvoiced_ += 0.3506f * (target - vf11Unvoiced_);
+            }
         }
         const uint32_t n = std::min<uint32_t>(to - pos, tickCountdown_);
-
-        // Future highs level from the previous segment's band powers: the upper bands' share of the
-        // total decides how much DIRECT hiss sits over the sound (the same 0.30-0.45 window as the
-        // Retro discriminator, but the floor is 0.15, never shut - the digital continuous character).
-        // One segment of lag (0.36 ms) is inaudible and keeps this off the per-sample path.
-        {
-            float total = 0.0f, high = 0.0f;
-            for (uint32_t b = 0; b < kBands; ++b)
-            {
-                total += bands_.env[b];
-                if (b >= 11)
-                    high += bands_.env[b];
-            }
-            float target = (high / (total + 1e-9f) - 0.30f) * (1.0f / 0.15f);
-            target = target < 0.0f ? 0.0f : (target > 1.0f ? 1.0f : target);
-            target = target * target * (3.0f - 2.0f * target);
-            // Rate-correct one-pole (37-frame time constant, 0.35 per 16-frame segment): the update
-            // must not depend on how the host split the block into segments.
-            const float c = 1.0f - std::exp(-static_cast<float>(n) * 0.02696f);
-            futHighsGain_ += c * ((0.15f + 0.85f * target) - futHighsGain_);
-        }
 
         for (uint32_t k = 0; k < n; ++k)
         {
@@ -1747,7 +1753,8 @@ void Vocoder::renderSpanFuture(uint32_t from, uint32_t to, const float* inL, con
             // The Bode 7702 manual gates the 5080..15000 Hz bypass in the presence of unvoiced "s" sounds in its
             // switched position; here the DIRECT channel follows the same Hiss/Buzz discriminator gate in Hiss
             // and Hiss+Buzz modes, so voiced vowels do not leak high-frequency modulator hiss.
-            sibBuf_[k] = sibLpT_ * sibS_.next() * hissGain * futHighsGain_;
+            sibBuf_[k] = sibLpT_ * sibS_.next() * hissGain * futHighsGain_ *
+                         (engineMode_ == 2 ? (1.0f - 0.8f * vf11Unvoiced_) : 1.0f);
 
             carBuf_[k] = car;
         }
@@ -1871,7 +1878,7 @@ clap_process_status Vocoder::onProcess(const clap_process_t* p)
         return CLAP_PROCESS_SLEEP;
     }
 
-    if (engineMode_ == 1)
+    if (engineMode_ != 0)
     {
         slices(
             p,

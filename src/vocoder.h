@@ -132,6 +132,7 @@ class Vocoder final : public PluginBase
     static constexpr uint32_t kBands = 16;
     // Shared by the Retro and Future engines (vocoder.cpp / future.cpp).
     static constexpr float kFutureMakeup = 33.0f; // Future wet gain (single-stage bank; calibrated to the test signal)
+    static constexpr float kVf11Makeup = 40.0f; // VF11 wet gain (grouped-band trims; calibrated to the test signal)
     static constexpr uint32_t kLpfMask[4] = {0xFFFFFFFFu, 0u, 0u, 0u}; // lane 0 of group 0 is the band-0 low-pass
     static constexpr uint32_t kControlFrames = 16; // the control rate: envelopes, tuning and the bank coefficients
 
@@ -195,6 +196,9 @@ class Vocoder final : public PluginBase
                           const float* auxR, float* outL, float* outR);
     void processSegment(const float* mod, const float* carrier, float* wet, uint32_t n);
     void updateFutureBankCoefficients(float shift, float spread, float sharp);
+    // Per-tick Future/VF11 envelope targets (called from renderSpanFuture at tick boundaries only,
+    // so block splits cannot change the result): reads bands_.env at the previous tick's end.
+    void updateFutureTargets();
     void processSegmentFuture(const float* mod, const float* carrier, float* wet, uint32_t n);
     void addHissNoise(float* carBuf, uint32_t n);
     // Chord-note update (voices 2..5) at control rate, in its own function so its branches cannot bloat
@@ -231,7 +235,8 @@ class Vocoder final : public PluginBase
     float smCoef_ = 0.01f;      // the post-follower smoothing pole (fixed 2 ms)
     float sm2Coef_ = 0.02f;     // a second smoothing pole (fixed 1 ms): more ripple trim, negligible cost
     int hissMode_ = 1;          // 0 Buzz, 1 Hiss+Buzz, 2 Hiss (the Moog front-panel HISS/BUZZ mode)
-    int engineMode_ = 0;        // 0 Retro (Bode/Moog analog simulation), 1 Future (digital, Radias/Vocodex-style)
+    int engineMode_ = 0;        // 0 Retro (Bode/Moog analog simulation), 1 Future (digital, Radias/Vocodex-style),
+                                // 2 VF11 (MAM VF-11/PCP330-style 11-band crossover voicing on the Future engine)
     // Hiss/Buzz discriminator and pink-noise generator (Bode 7702): the analyzer's upper bands against all
     // sixteen decide voiced "buzz" (external carrier) vs unvoiced "hiss" (pink noise), which replaces the
     // carrier input of the synthesis VCAs in Hiss+Buzz mode.
@@ -324,8 +329,15 @@ class Vocoder final : public PluginBase
     // Future-mode per-band storage, kept OUTSIDE Bands at the object's end: enlarging Bands measurably
     // perturbs the Retro path's code generation (+1,100 guest instructions measured for two unused arrays).
     alignas(16) float fGain_[kBands] {}; // Future synthesis gains (no polarity alternation, no tilt)
-    alignas(16) float fGate_[kBands] {}; // Future per-band gate levels (thresholded envelopes)
+    alignas(16) float fGate_[kBands] {}; // Future per-band gains at the last tick (thresholded envelopes)
+    alignas(16) float fTgt_[kBands] {};  // Future/VF11 per-tick target gains (tick-aligned: block-split invariant)
+    alignas(16) float fCoef_[kBands] {}; // Future per-band gain-pole coefficients for the current tick
     float futHighsGain_ = 1.0f; // Future DIRECT-highs level, updated once per segment from the band-power ratio
+    // VF11 (mode 2) VUD state: white-noise generator feeding the synthesis VCAs when the modulator is
+    // unvoiced, plus the per-segment unvoiced amount. Kept at the object end (layout safety, rev 16).
+    float vf11NoiseFilt_ = 0.0f;
+    uint32_t vf11NoiseState_ = 0x2545F491u;
+    float vf11Unvoiced_ = 0.0f;
     // Future attack/release reuse attCoef_/relCoef_ (power-domain poles are their squares; see future.cpp).
 };
 

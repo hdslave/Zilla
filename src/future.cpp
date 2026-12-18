@@ -78,7 +78,7 @@ void Vocoder::updateFutureBankCoefficients(float shift, float spread, float shar
         bands_.syB1[0] = topA1;
         bands_.syB2[0] = topA2;
         bands_.syB3[0] = topA3;
-        fGain_[0] = kFutureMakeup * 0.40f;
+        fGain_[0] = (engineMode_ == 2 ? kVf11Makeup : kFutureMakeup) * 0.40f;
     }
     for (uint32_t i = 1; i < kBands; ++i)
     {
@@ -101,6 +101,81 @@ void Vocoder::updateFutureBankCoefficients(float shift, float spread, float shar
         bands_.syB3[i] = topA3;
         fGain_[i] = kFutureMakeup * kv2;
     }
+    if (engineMode_ == 2)
+    {
+        // VF-11 voicing (rev 19): the hardware units are 11-band crossover vocoders (50 Hz-12.7 kHz,
+        // half-octave centres 100...9000 Hz). Our 16 bands group onto those centres with a dark,
+        // resonant tilt: strong lows, gentle mid scoop, rolled-off top. Trim by nearest VF centre;
+        // the follower links the paired bands' envelopes (see runFollowers) so the ear hears eleven
+        // bands, not sixteen.
+        static const float kVf11Trim[kBands] = {
+            1.00f, // b0  LP 50-159        -> VF 100 (low-pass channel)
+            0.70f, // b1  178              -> VF 225
+            1.00f, // b2  224              -> VF 225
+            0.80f, // b3  283              -> VF 330
+            0.90f, // b4  356              -> VF 330
+            1.00f, // b5  449              -> VF 470
+            0.85f, // b6  566              -> VF 700
+            1.00f, // b7  713              -> VF 700
+            0.85f, // b8  898              -> VF 1030
+            0.90f, // b9  1131             -> VF 1030
+            1.00f, // b10 1426             -> VF 1500
+            0.80f, // b11 1796             -> VF 2280
+            0.85f, // b12 2263             -> VF 2280
+            0.60f, // b13 2851             -> VF 3300
+            0.45f, // b14 3592             -> VF 4700
+            0.50f  // b15 4526             -> VF 4700 (+9000 channel skirt)
+        };
+        const float scale = kVf11Makeup / kFutureMakeup;
+        fGain_[0] *= scale;
+        for (uint32_t i = 1; i < kBands; ++i)
+            fGain_[i] *= scale * kVf11Trim[i];
+    }
+}
+
+// Per-tick envelope targets for Future/VF11, computed at tick boundaries only (from renderSpanFuture
+// where controlTick runs), so the result cannot depend on how the host split its blocks: bands_.env
+// at the previous tick's end is a pure function of the sample index. Target law: subtractive
+// denoising on band power, gain = sqrt(max(env - Gate^2*0.25, 0)); VF11 adds its Filter-style
+// sensitivity offset (a constant power floor holding every band partly open) and links paired bands
+// onto one gain (the 11-band crossover feel). The per-band coefficient is the Attack pole when the
+// target rises past the current gain, the Release pole when it falls - both power-domain versions
+// of the shared attCoef_/relCoef_ (half time constant on squared level).
+void Vocoder::updateFutureTargets()
+{
+    const float gateV = gateT_.value();
+    const float thr = gateV * gateV * 0.25f;
+    const float fAtt = 1.0f - (1.0f - attCoef_) * (1.0f - attCoef_);
+    const float fRel = 1.0f - (1.0f - relCoef_) * (1.0f - relCoef_);
+    const bool vf11 = engineMode_ == 2;
+    const float vfOff = vf11 ? gateV * gateV * 0.02f : 0.0f;
+    for (uint32_t i = 0; i < kBands; ++i)
+    {
+        float excess = bands_.env[i] - thr;
+        if (excess < 0.0f)
+            excess = 0.0f;
+        float t = std::sqrt(excess + vfOff);
+        if (hold_)
+            t = fGate_[i];
+        fTgt_[i] = t;
+        fCoef_[i] = t > fGate_[i] ? fAtt : fRel;
+    }
+    if (vf11 && !hold_)
+    {
+        static const int8_t kPartner[kBands] = {-1, 2, 1, 4, 3, 6, 5, -1, 9, 8, -1, 12, 11, 14, 13, -1};
+        for (uint32_t i = 0; i < kBands; ++i)
+        {
+            const int8_t pi = kPartner[i];
+            if (pi > 0 && static_cast<uint32_t>(pi) > i && fTgt_[i] > 0.0f && fTgt_[pi] > 0.0f)
+            {
+                const float g = std::sqrt(fTgt_[i] * fTgt_[static_cast<uint32_t>(pi)]);
+                fTgt_[i] = fTgt_[static_cast<uint32_t>(pi)] = g;
+                // Re-derive both coefficients against the linked target.
+                fCoef_[i] = g > fGate_[i] ? fAtt : fRel;
+                fCoef_[pi] = g > fGate_[pi] ? fAtt : fRel;
+            }
+        }
+    }
 }
 
 // One control segment in Future mode: single-stage analysis, single-pole RMS-treating followers with the
@@ -110,32 +185,9 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
 {
 #if defined(__ARM_NEON)
     const float32x4_t smv = vdupq_n_f32(smCoef_);
-    // Attack/Release shaping coefficients for this segment (see runFollowers): the per-sample loop
-    // keeps rev 17's single fixed pole - a per-sample compare/select in that loop measured +5,500
-    // guest instructions per call through codegen knock-on, so the shaping runs once per segment.
-    // 1-(1-c)^n by binary exponentiation (no libm on the audio thread: exp/log cost thousands here).
-    auto segCoef = [](float c, uint32_t n) {
-        float base = 1.0f - c;
-        float acc = 1.0f;
-        uint32_t m = n;
-        while (m)
-        {
-            if (m & 1u)
-                acc *= base;
-            base *= base;
-            m >>= 1;
-        }
-        return 1.0f - acc;
-    };
-    // Power-domain poles have half the time constant: (1-fAtt) = (1-attCoef)^2 per sample, so over
-    // n samples the shaped approach uses exponent 2n on the shared Attack/Release coefficients.
-    const float attSeg = segCoef(attCoef_, 2 * n);
-    const float relSeg = segCoef(relCoef_, 2 * n);
     const uint32x4_t zeroMask = vdupq_n_u32(0u);
     const uint32x4_t lpfMask = vld1q_u32(kLpfMask);
     const bool hold = hold_;
-    const float gateV = gateT_.value();
-    const float gateThresh = gateV * gateV * 0.25f; // threshold on the squared envelope scale (0 = always open)
 
     auto runAnalysisFilter = [&](auto lpfTag, uint32_t b)
     {
@@ -162,24 +214,17 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
         vst1q_f32(&bands_.an1S2[b], p2);
     };
 
+    // Per-sample follower: fixed power pole, then the gain approaches this tick's target
+    // (fTgt_/fCoef_, set at tick boundaries by updateFutureTargets) with the per-band pole chosen
+    // there. Everything continuous is per-sample and everything segmented is tick-aligned, so
+    // host block splits cannot change the result (measured discipline from Retro).
     auto runFollowers = [&](uint32_t b)
     {
-        // Digital envelope: one fixed pole smoothing band *power* (mean square) per sample, then
-        // subtractive denoising: gain = sqrt(max(power - thr, 0)) with the SAME thr for every band
-        // (Gate^2 * 0.25). The gain is proportional to how loud the band itself is - loud bands are
-        // never clamped to unity, quiet bands below threshold are shut - so the envelope keeps its
-        // dynamics instead of flattening against a 0..1 window. The sqrt runs once per segment per
-        // band (not per sample: a vrsqrte+Newton sqrt per sample-group measured +1,700 instructions
-        // per call); the gain is linearly interpolated across the segment, which is also the
-        // smoothing that keeps the threshold crossing click-free.
-        // Attack/Release shape the gain's approach to the segment target (rising: attack coefficient,
-        // falling: release), once per segment per band: per-sample compare/select in the loop above
-        // measured +5,500 instructions per call, so the shaping stays off the per-sample path.
         float32x4_t env = vld1q_f32(&bands_.env[b]);
         const float32x4_t gg = vld1q_f32(&fGain_[b]);
-        const float32x4_t thr = vdupq_n_f32(gateThresh);
-        const float32x4_t zero = vdupq_n_f32(0.0f);
-        float32x4_t gain = vld1q_f32(&fGate_[b]); // previous segment's end gain (fGate_ holds gains here)
+        const float32x4_t tgt = vld1q_f32(&fTgt_[b]);
+        const float32x4_t coef = vld1q_f32(&fCoef_[b]);
+        float32x4_t gain = vld1q_f32(&fGate_[b]);
         if (! hold)
         {
             for (uint32_t k = 0; k < n; ++k)
@@ -187,21 +232,17 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
                 const float32x4_t band = vld1q_f32(&envScratch_[k][b]);
                 const float32x4_t r2 = vmulq_f32(band, band); // band power input
                 env = vmlaq_f32(env, smv, vsubq_f32(r2, env));
+                gain = vmlaq_f32(gain, coef, vsubq_f32(tgt, gain));
+                vst1q_f32(&envScratch_[k][b], vmulq_f32(gain, gg));
             }
             vst1q_f32(&bands_.env[b], env);
         }
-        // End-of-segment target gain (held env is untouched while held, so this freezes correctly).
-        const float32x4_t target = vsqrtApprox(vmaxq_f32(vsubq_f32(env, thr), zero));
-        const uint32x4_t rising = vcgtq_u32(vreinterpretq_u32_f32(target), vreinterpretq_u32_f32(gain));
-        const float32x4_t coef = vbslq_f32(rising, vdupq_n_f32(attSeg), vdupq_n_f32(relSeg));
-        const float32x4_t shaped = vmlaq_f32(gain, coef, vsubq_f32(target, gain));
-        const float32x4_t step = vmulq_f32(vsubq_f32(shaped, gain), vdupq_n_f32(1.0f / static_cast<float>(n)));
-        for (uint32_t k = 0; k < n; ++k)
+        else
         {
-            gain = vaddq_f32(gain, step);
-            vst1q_f32(&envScratch_[k][b], vmulq_f32(gain, gg));
+            for (uint32_t k = 0; k < n; ++k)
+                vst1q_f32(&envScratch_[k][b], vmulq_f32(gain, gg));
         }
-        vst1q_f32(&fGate_[b], shaped);
+        vst1q_f32(&fGate_[b], gain);
     };
 
     auto runSynthesis = [&](auto lpfTag, uint32_t b)
@@ -250,6 +291,14 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
     // sleep path waits out the release tail instead of cutting it. No sqrt needed here.
     for (uint32_t b = 0; b < kBands; b += 4)
         vst1q_f32(&bands_.sm2[b], vld1q_f32(&bands_.env[b]));
+    // VF-11 VUD: when the modulator is unvoiced (upper-band share high, same window as the highs
+    // balance), internal white noise replaces part of the carrier in the synthesis bands - the
+    // hardware's voiced/unvoiced detector feeding its noise generator into the synthesis crossover.
+    // Implemented as an additive noise term through the top bands' gains, computed in the wet sum
+    // below from the same envScratch gains (bands 11..15 lanes), scaled by vf11Unvoiced_ (set in
+    // renderSpanFuture per segment from the band-power ratio) and the Sibilance-independent level.
+    // White noise per sample from one xorshift32 (scalar, once per sample - the wet sum is scalar
+    // per sample anyway after the horizontal reduction).
     for (uint32_t k = 0; k < n; ++k)
     {
         const float32x4_t lo = vaddq_f32(vld1q_f32(&envScratch_[k][0]), vld1q_f32(&envScratch_[k][4]));
@@ -257,23 +306,40 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
         const float32x4_t sum4 = vaddq_f32(lo, hi);
         float32x2_t sum2 = vadd_f32(vget_low_f32(sum4), vget_high_f32(sum4));
         sum2 = vpadd_f32(sum2, sum2);
-        wet[k] = vget_lane_f32(sum2, 0);
+        float wsum = vget_lane_f32(sum2, 0);
+        if (engineMode_ == 2 && vf11Unvoiced_ > 0.0f)
+        {
+            // One-pole filtered white noise (the hardware's hiss is band-limited by the top
+            // synthesis bands; a single 8 kHz-ish pole approximates their summed response).
+            vf11NoiseState_ ^= vf11NoiseState_ << 13;
+            vf11NoiseState_ ^= vf11NoiseState_ >> 17;
+            vf11NoiseState_ ^= vf11NoiseState_ << 5;
+            const float white = static_cast<float>(static_cast<int32_t>(vf11NoiseState_)) * (1.0f / 2147483648.0f);
+            vf11NoiseFilt_ += 0.35f * (white - vf11NoiseFilt_);
+            wsum += vf11NoiseFilt_ * vf11Unvoiced_ * 0.9f;
+        }
+        wet[k] = wsum;
     }
 
 #else
     const bool hold = hold_;
-    const float gateThresh = [&] { const float g = gateT_.value(); return g * g * 0.25f; }();
     for (uint32_t k = 0; k < n; ++k)
         wet[k] = 0.0f;
+    // Same law as the NEON path: per-sample power pole, gain approaches the tick target
+    // (fTgt_/fCoef_ from updateFutureTargets) per sample. Scalar env pole keeps the
+    // attack/release-weighted form (desktop path only; the difference is inaudible).
+    const float fAtt = 1.0f - (1.0f - attCoef_) * (1.0f - attCoef_);
+    const float fRel = 1.0f - (1.0f - relCoef_) * (1.0f - relCoef_);
     for (uint32_t i = 0; i < kBands; ++i)
     {
         const float a1 = bands_.anA1[i], a2 = bands_.anA2[i], a3 = bands_.anA3[i];
-        const float b1 = bands_.anB1[i], b2 = bands_.anB2[i], b3 = bands_.anB3[i];
         const float sa1 = bands_.syA1[i], sa2 = bands_.syA2[i], sa3 = bands_.syA3[i];
-        const float sb1 = bands_.syB1[i], sb2 = bands_.syB2[i], sb3 = bands_.syB3[i];
-        float p1 = bands_.an1S1[i], p2 = bands_.an1S2[i], q1 = bands_.anS1[i], q2 = bands_.anS2[i];
-        float t1 = bands_.sy1S1[i], t2 = bands_.sy1S2[i], u1 = bands_.syS1[i], u2 = bands_.syS2[i];
+        float p1 = bands_.an1S1[i], p2 = bands_.an1S2[i];
+        float t1 = bands_.sy1S1[i], t2 = bands_.sy1S2[i];
         float env = bands_.env[i];
+        float gain = fGate_[i];
+        const float tgt = fTgt_[i];
+        const float coef = fCoef_[i];
         const float g = fGain_[i];
         const bool lpf = (i == 0);
         for (uint32_t k = 0; k < n; ++k)
@@ -284,24 +350,12 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
             float v2 = p2 + a2 * p1 + a3 * v3;
             p1 = 2.0f * v1 - p1;
             p2 = 2.0f * v2 - p2;
-            const float o1 = lpf ? v2 : v1;
-            float glvl = fGate_[i]; // held gain (used when hold_ freezes the envelope)
-            float sm = bands_.sm[i]; // Retro's trim scratch is free in Future mode
             if (! hold)
             {
-                const float band = o1;
+                const float band = lpf ? v2 : v1;
                 const float r2 = band * band;
-                const float fAtt = 1.0f - (1.0f - attCoef_) * (1.0f - attCoef_);
-                const float fRel = 1.0f - (1.0f - relCoef_) * (1.0f - relCoef_);
                 env += (r2 > env ? fAtt : fRel) * (r2 - env);
-                sm += sm2Coef_ * (env - sm);
-                bands_.sm[i] = sm;
-                float excess = sm - gateThresh;
-                if (excess < 0.0f)
-                    excess = 0.0f;
-                const float target = std::sqrt(excess);
-                glvl += smCoef_ * (target - glvl);
-                fGate_[i] = glvl;
+                gain += coef * (tgt - gain);
             }
             const float y = carrier[k];
             v3 = y - t2;
@@ -310,19 +364,24 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
             t1 = 2.0f * c1 - t1;
             t2 = 2.0f * c2 - t2;
             const float syo = lpf ? c2 : c1; // single-stage (parked stage skipped)
-            (void)sb1; (void)sb2; (void)sb3; (void)u1; (void)u2; (void)t1; (void)t2;
-            wet[k] += syo * glvl * g;
+            wet[k] += syo * gain * g;
+            if (engineMode_ == 2 && i >= 11 && vf11Unvoiced_ > 0.0f)
+            {
+                vf11NoiseState_ ^= vf11NoiseState_ << 13;
+                vf11NoiseState_ ^= vf11NoiseState_ >> 17;
+                vf11NoiseState_ ^= vf11NoiseState_ << 5;
+                const float white = static_cast<float>(static_cast<int32_t>(vf11NoiseState_)) * (1.0f / 2147483648.0f);
+                vf11NoiseFilt_ += 0.35f * (white - vf11NoiseFilt_);
+                wet[k] += vf11NoiseFilt_ * vf11Unvoiced_ * 0.18f * gain;
+            }
         }
         bands_.an1S1[i] = p1;
         bands_.an1S2[i] = p2;
-        bands_.anS1[i] = q1;
-        bands_.anS2[i] = q2;
         bands_.sy1S1[i] = t1;
         bands_.sy1S2[i] = t2;
-        bands_.syS1[i] = u1;
-        bands_.syS2[i] = u2;
         bands_.env[i] = env;
         bands_.sm2[i] = env;
+        fGate_[i] = gain;
     }
 #endif
 }
