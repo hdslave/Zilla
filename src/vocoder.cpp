@@ -152,6 +152,16 @@ bool voiceNoteFromText(const char* t, double* out)
     return true;
 }
 
+const char* const kModeNames[] = {"Retro", "Future"};
+void modeText(double v, char* out, uint32_t size)
+{
+    choiceText(kModeNames, v, out, size);
+}
+bool modeFromText(const char* t, double* out)
+{
+    return choiceFromText(kModeNames, t, out);
+}
+
 void balanceText(double v, char* out, uint32_t size)
 {
     if (v > 0.005)
@@ -214,6 +224,8 @@ const ParamInfo kVocoderParams[kParamCount] = {
     {kNote3, "Note 3", 0, 84, 0, kAuto | CLAP_PARAM_IS_STEPPED, voiceNoteText, voiceNoteFromText},
     {kNote4, "Note 4", 0, 84, 0, kAuto | CLAP_PARAM_IS_STEPPED, voiceNoteText, voiceNoteFromText},
     {kNote5, "Note 5", 0, 84, 0, kAuto | CLAP_PARAM_IS_STEPPED, voiceNoteText, voiceNoteFromText},
+    {kGate, "Gate", 0, 1, 0.18, kAuto, units::percentText, units::percentFromText},
+    {kMode, "Mode", 0, 1, 0, kChoice, modeText, modeFromText},
 };
 
 const RemotePage kVocoderPages[] = {
@@ -222,6 +234,7 @@ const RemotePage kVocoderPages[] = {
     {"Voice", {kWave, kNote, kFine, kCutoff, kResonance, kGlide, kNone, kNone}},
     {"Output", {kLevel, kDrive, kTone, kGain, kTolerance, kBalance, kNone, kNone}},
     {"Chord", {kNote2, kNote3, kNote4, kNote5, kNone, kNone, kNone, kNone}},
+    {"Future", {kMode, kGate, kNone, kNone, kNone, kNone, kNone, kNone}},
 };
 
 const char* const kVocoderFeatures[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_STEREO,
@@ -244,7 +257,7 @@ const clap_plugin_descriptor_t kVocoderDescriptor = {
 namespace
 {
 // State version 1, the format of plugin_base.cpp.
-const PluginDef kVocoderDef = {&kVocoderDescriptor, kVocoderParams, paramCountOf(kVocoderParams), kVocoderPages, 5,
+const PluginDef kVocoderDef = {&kVocoderDescriptor, kVocoderParams, paramCountOf(kVocoderParams), kVocoderPages, 6,
                                true,  true, 1};
 
 // Fixed per-band scatter patterns (in -1..1) that the Tolerance control scales: analog component tolerance in a
@@ -273,7 +286,6 @@ constexpr float kMoogDetune = 1.180814f;
 constexpr float kLpfHz = 159.0f;     // band 0: low-pass cutoff, the top of the Moog 50..159 Hz channel
 constexpr float kLpfK = 1.41421356f; // 1/Q of the 2-pole Butterworth low-pass (Q 0.7071)
 constexpr float kRumbleHz = 45.0f;  // 2-pole Butterworth high-pass on the modulator and the wet output
-alignas(16) constexpr uint32_t kLpfMask[4] = {0xFFFFFFFFu, 0u, 0u, 0u}; // lane 0 of group 0 is the band-0 low-pass
 
 bool presetFromLocation(const clap_plugin_t* p, uint32_t kind, const char* location, const char* key)
 {
@@ -346,6 +358,7 @@ bool Vocoder::onActivate(double sampleRate)
         r->setLength(rampTicks);
     for (Ramp* r : {&pitch2T_, &pitch3T_, &pitch4T_, &pitch5T_})
         r->setLength(rampTicks);
+    gateT_.setLength(rampTicks);
     modRoute_.fade.setLength(rampSamples);
     carRoute_.fade.setLength(rampSamples);
     // The post-follower smoothing pole trims the rectifier's pitch-rate ripple (a fixed 2 ms, short enough to keep
@@ -483,6 +496,8 @@ void Vocoder::onReset()
     hold_ = valueOf(kHold) >= 0.5f;
     wave_ = static_cast<int>(valueOf(kWave) + 0.5f);
     hissMode_ = static_cast<int>(valueOf(kHissMode) + 0.5f);
+    engineMode_ = static_cast<int>(valueOf(kMode) + 0.5f);
+    gateT_.snap(valueOf(kGate));
 
     const float glide = static_cast<float>(units::glideSeconds(valueOf(kGlide)));
     const auto pitchTicks = std::max<uint32_t>(1, static_cast<uint32_t>(glide * sampleRate_ / kControlFrames + 0.5));
@@ -506,6 +521,8 @@ void Vocoder::onReset()
     lastShift_ = lastSpread_ = lastSharp_ = lastTol_ = 1e9f;
     lastAttack_ = lastRelease_ = lastSibHz_ = lastCut_ = lastRes_ = lastTone_ = lastPitch_ = 1e9f;
     lastPitch2_ = lastPitch3_ = lastPitch4_ = lastPitch5_ = 1e9f;
+    lastGate_ = 1e9f;
+    futureBankDirty_ = true;
 
     clearAudioState();
     tickCountdown_ = 0;
@@ -561,6 +578,11 @@ void Vocoder::onParamChanged(uint32_t index, double value)
     case kTolerance: tolT_.setTarget(static_cast<float>(value)); break;
     case kHissMode: hissMode_ = static_cast<int>(value + 0.5); break;
     case kBalance: balS_.setTarget(static_cast<float>(value)); break;
+    case kGate: gateT_.setTarget(static_cast<float>(value)); break;
+    case kMode:
+        engineMode_ = static_cast<int>(value + 0.5);
+        futureBankDirty_ = true;
+        break;
     default: break;
     }
 }
@@ -698,6 +720,14 @@ void Vocoder::updateChordNotes(float pitch)
     const float pitch3 = pitch3T_.next();
     const float pitch4 = pitch4T_.next();
     const float pitch5 = pitch5T_.next();
+    {
+        const float gateV = gateT_.next();
+        if (gateV != lastGate_)
+        {
+            lastGate_ = gateV;
+            futureBankDirty_ = true;
+        }
+    }
     // Fast path (the default patch): every chord voice off and settled, so there is nothing to update.
     if (pitch2 <= 0.5f && pitch3 <= 0.5f && pitch4 <= 0.5f && pitch5 <= 0.5f && voiceCount_ == 1 &&
         pitch2T_.settled() && pitch3T_.settled() && pitch4T_.settled() && pitch5T_.settled())
@@ -822,9 +852,9 @@ void Vocoder::controlTick()
         const float f = 440.0f * std::exp2((pitch - 69.0f) / 12.0f);
         voiceInc_[0] = std::min(std::max(f / static_cast<float>(sampleRate_), 1.0e-5f), 0.45f);
     }
-    if (voiceCount_ > 1 || pitch2T_.value() > 0.5f || pitch3T_.value() > 0.5f || pitch4T_.value() > 0.5f ||
-        pitch5T_.value() > 0.5f || !pitch2T_.settled() || !pitch3T_.settled() || !pitch4T_.settled() ||
-        !pitch5T_.settled())
+    if (engineMode_ == 1 || voiceCount_ > 1 || pitch2T_.value() > 0.5f || pitch3T_.value() > 0.5f ||
+        pitch4T_.value() > 0.5f || pitch5T_.value() > 0.5f || !pitch2T_.settled() || !pitch3T_.settled() ||
+        !pitch4T_.settled() || !pitch5T_.settled())
         updateChordNotes(pitch);
     float m = 0.0f;
     for (uint32_t i = 0; i < kBands; ++i)
@@ -1547,6 +1577,209 @@ void Vocoder::renderSpanPoly(uint32_t from, uint32_t to, const float* inL, const
     }
 }
 
+void Vocoder::renderSpanFuture(uint32_t from, uint32_t to, const float* inL, const float* inR, const float* auxL,
+                         const float* auxR, float* outL, float* outR)
+{
+    uint32_t pos = from;
+    while (pos < to)
+    {
+        if (tickCountdown_ == 0)
+        {
+            controlTick();
+            tickCountdown_ = kControlFrames;
+        }
+        const uint32_t n = std::min<uint32_t>(to - pos, tickCountdown_);
+
+        for (uint32_t k = 0; k < n; ++k)
+        {
+            const uint32_t i = pos + k;
+            const float l = inL[i], r = inR[i];
+            const float al = auxL ? auxL[i] : 0.0f;
+            const float ar = auxR ? auxR[i] : 0.0f;
+
+            // Modulator source
+            float mod;
+            if (modRoute_.fade.settled())
+                mod = pickMod(modRoute_.cur, l, r, al, ar);
+            else
+            {
+                const float f = modRoute_.fade.next();
+                const float cv = pickMod(modRoute_.cur, l, r, al, ar);
+                const float pv = pickMod(modRoute_.prev, l, r, al, ar);
+                mod = pv + f * (cv - pv);
+            }
+            // 45 Hz rumble high-pass on the modulator (keeps mic-pre rumble out of the 50..159 Hz low band).
+            {
+                const float m3 = mod - modHpS2_;
+                const float m1 = hpA1_ * modHpS1_ + hpA2_ * m3;
+                const float m2 = modHpS2_ + hpA2_ * modHpS1_ + hpA3_ * m3;
+                modHpS1_ = 2.0f * m1 - modHpS1_;
+                modHpS2_ = 2.0f * m2 - modHpS2_;
+                mod = mod - hpK_ * m1 - m2;
+            }
+
+            // Carrier source; the built-in voice runs whenever it is the carrier or part of a crossfade.
+            const bool fading = ! carRoute_.fade.settled();
+            const bool needVoice = carRoute_.cur == 0 || (fading && carRoute_.prev == 0);
+            float voice = 0.0f;
+            if (needVoice)
+            {
+                // Polyphonic carrier: up to five oscillators summed into ONE shared ladder, then shelves +
+                // decimator. Off/doubled voices are skipped. Normalised by the sounding count.
+                const uint32_t nOn = voiceCount_;
+                const float invN = nOn > 0 ? 1.0f / static_cast<float>(nOn) : 0.0f;
+                float subOut[2];
+                for (int sub = 0; sub < 2; ++sub)
+                {
+                    float mix = 0.0f;
+                    for (uint32_t v = 0; v < kVoices; ++v)
+                    {
+                        if (voiceOn_[v] == 0)
+                            continue;
+                        const float halfInc = 0.5f * voiceInc_[v] * driftPitch_;
+                        float& ph = phase_[v];
+                        ph += halfInc;
+                        if (ph >= 1.0f)
+                            ph -= 1.0f;
+                        mix += oscSample(wave_, ph, halfInc);
+                    }
+                    const float raw = voiceLadder(mix * invN);
+                    const float s1 = sh1B0_ * raw + sh1B1_ * sh1X1_ - sh1A1_ * sh1Y1_;
+                    sh1X1_ = raw;
+                    sh1Y1_ = s1;
+                    const float s2 = sh2B0_ * s1 + sh2B1_ * sh2X1_ - sh2A1_ * sh2Y1_;
+                    sh2X1_ = s1;
+                    sh2Y1_ = s2;
+                    subOut[sub] = s2;
+                }
+#if defined(__ARM_NEON)
+                    vst1q_f32(&decZ_[12], vld1q_f32(&decZ_[10]));
+                    vst1q_f32(&decZ_[8], vld1q_f32(&decZ_[6]));
+                    vst1q_f32(&decZ_[4], vld1q_f32(&decZ_[2]));
+                    decZ_[3] = decZ_[1];
+                    decZ_[2] = decZ_[0];
+                    decZ_[0] = subOut[1];
+                    decZ_[1] = subOut[0];
+                    float32x4_t a = vmulq_f32(vld1q_f32(&decTaps_[0]), vld1q_f32(&decZ_[0]));
+                    a = vmlaq_f32(a, vld1q_f32(&decTaps_[4]), vld1q_f32(&decZ_[4]));
+                    a = vmlaq_f32(a, vld1q_f32(&decTaps_[8]), vld1q_f32(&decZ_[8]));
+                    a = vmlaq_f32(a, vld1q_f32(&decTaps_[12]), vld1q_f32(&decZ_[12]));
+                    float32x2_t p2 = vadd_f32(vget_low_f32(a), vget_high_f32(a));
+                    p2 = vpadd_f32(p2, p2);
+                    const float acc = vget_lane_f32(p2, 0);
+                #else
+                    for (uint32_t j = kDecTaps - 1; j >= 2; --j)
+                        decZ_[j] = decZ_[j - 2];
+                    decZ_[0] = subOut[1];
+                    decZ_[1] = subOut[0];
+                    float acc = 0.0f;
+                    for (uint32_t j = 0; j < kDecTaps; ++j)
+                        acc += decTaps_[j] * decZ_[j];
+                #endif
+                    
+                
+                voice = acc * vlevelS_.next();
+            }
+            float car;
+            if (! fading)
+                car = carRoute_.cur == 0 ? voice : pickCarInput(carRoute_.cur, l, r, al, ar);
+            else
+            {
+                const float f = carRoute_.fade.next();
+                const float cv = carRoute_.cur == 0 ? voice : pickCarInput(carRoute_.cur, l, r, al, ar);
+                const float pv = carRoute_.prev == 0 ? voice : pickCarInput(carRoute_.prev, l, r, al, ar);
+                car = pv + f * (cv - pv);
+            }
+            modBuf_[k] = mod;
+            // Moog Hiss/Buzz Balance: in Hiss+Buzz mode it sets the relative gain of the external carrier
+            // ("buzz", 1 - 0.65 b) and of the internal pink-noise carrier plus DIRECT highs ("hiss", 1 + b)
+            // entering the synthesis VCAs, rather than merely tilting the finished output.
+            const float bal = balS_.next();
+            const bool mixMode = hissMode_ == 1;
+            const float buzzGain = mixMode ? 1.0f - 0.65f * bal : 1.0f;
+            const float hissGain = mixMode ? 1.0f + bal : 1.0f;
+            hissGainBuf_[k] = hissGain;
+            // Hiss mode suppresses all buzz: the external carrier is zeroed, leaving only the gated pink-noise
+            // carrier's synthesized hiss through the bands plus the gated DIRECT highs.
+            car *= buzzGain;
+
+            // The Moog vocoder's DIRECT high channel: the program above the split (default 5.08 kHz) added to the
+            // output, two cascaded Butterworth high-passes (24 dB/oct) so only the sibilant region gets through.
+            float h3 = mod - sib1S2_;
+            const float h1 = sib1A1_ * sib1S1_ + sib1A2_ * h3;
+            const float h2 = sib1S2_ + sib1A2_ * sib1S1_ + sib1A3_ * h3;
+            sib1S1_ = 2.0f * h1 - sib1S1_;
+            sib1S2_ = 2.0f * h2 - sib1S2_;
+            const float hp1 = mod - sib1K_ * h1 - h2;
+            h3 = hp1 - sib2S2_;
+            const float g1 = sib2A1_ * sib2S1_ + sib2A2_ * h3;
+            const float g2 = sib2S2_ + sib2A2_ * sib2S1_ + sib2A3_ * h3;
+            sib2S1_ = 2.0f * g1 - sib2S1_;
+            sib2S2_ = 2.0f * g2 - sib2S2_;
+            const float hp2 = hp1 - sib2K_ * g1 - g2;
+            sibLpT_ += sibLpCoef_ * (hp2 - sibLpT_); // 15 kHz roof: Moog's 5080..15000 Hz DIRECT channel
+            // The Bode 7702 manual gates the 5080..15000 Hz bypass in the presence of unvoiced "s" sounds in its
+            // switched position; here the DIRECT channel follows the same Hiss/Buzz discriminator gate in Hiss
+            // and Hiss+Buzz modes, so voiced vowels do not leak high-frequency modulator hiss.
+            sibBuf_[k] = sibLpT_ * sibS_.next() * hissGain;
+
+            carBuf_[k] = car;
+        }
+
+        // Hiss/Buzz gate: in Hiss+Buzz mode, unvoiced sounds replace the carrier input of the synthesis VCAs
+        // with the Bode 7702's internal pink noise. The noise loop lives in its own function so its code does
+        // not disturb the register allocation of renderSpan's main loop; when the gate is closed it is one
+        // branch per segment.
+        if (futureBankDirty_)
+        {
+            futureBankDirty_ = false;
+            updateFutureBankCoefficients(shiftT_.value(), spreadT_.value());
+        }
+        processSegmentFuture(modBuf_, carBuf_, wetBuf_, n);
+
+        for (uint32_t k = 0; k < n; ++k)
+        {
+            const uint32_t i = pos + k;
+            // HISS/BUZZ mode: Buzz keeps the 16 vocoded bands, Hiss adds the DIRECT high channel, Hiss alone
+            // sends only the channel. Balance was already applied to the carrier/noise/direct inputs above.
+            float wet;
+            wet = wetBuf_[k] + sibBuf_[k]; // Future: bands + continuous DIRECT highs
+            // 45 Hz rumble high-pass on the wet path (Moog's 50 Hz bottom).
+            {
+                const float w3 = wet - wetHpS2_;
+                const float w1 = hpA1_ * wetHpS1_ + hpA2_ * w3;
+                const float w2 = wetHpS2_ + hpA2_ * wetHpS1_ + hpA3_ * w3;
+                wetHpS1_ = 2.0f * w1 - wetHpS1_;
+                wetHpS2_ = 2.0f * w2 - wetHpS2_;
+                wet = wet - hpK_ * w1 - w2;
+            }
+            {
+                // Rational tanh for the wet stage, unity small-signal gain: z*(27+z^2)/(27+9z^2).
+                // The always-on floor pre-gain is 1.15, so normal peaks stay in the gently rounding region.
+                const float z = wet * outSatPre_;
+                const float z2 = z * z;
+                wet = z * (27.0f + z2) / (27.0f + 9.0f * z2) * outSatInv_;
+            }
+            toneLp_ += toneFcCoef_ * (wet - toneLp_);
+            wet = toneLowGain_ * toneLp_ + toneHighGain_ * (wet - toneLp_);
+            wet *= gainS_.next();
+            const float dryL = inL[i], dryR = inR[i]; // read before writing: the buffers may be shared
+            const float mix = mixS_.next();
+            const float yL = dryL + mix * (wet - dryL);
+            const float yR = dryR + mix * (wet - dryR);
+            if (outR)
+            {
+                outL[i] = yL;
+                outR[i] = yR;
+            }
+            else
+                outL[i] = 0.5f * (yL + yR);
+        }
+        tickCountdown_ -= n;
+        pos += n;
+    }
+}
+
 clap_process_status Vocoder::onProcess(const clap_process_t* p)
 {
     if (p->audio_inputs_count < 1 || p->audio_outputs_count < 1 || ! p->audio_inputs[0].data32 ||
@@ -1612,7 +1845,14 @@ clap_process_status Vocoder::onProcess(const clap_process_t* p)
         return CLAP_PROCESS_SLEEP;
     }
 
-    if (voiceCount_ > 1)
+    if (engineMode_ == 1)
+    {
+        slices(
+            p,
+            [&](uint32_t from, uint32_t to) { renderSpanFuture(from, to, inL, inR, auxL, auxR, outL, outR); },
+            [&](const clap_event_header_t* e) { paramEvent(e); });
+    }
+    else if (voiceCount_ > 1)
     {
         // Polyphonic carrier: a separate span renderer (its own register allocation), so the monophonic
         // renderSpan above keeps exactly the code shape measured at the monophonic bench.

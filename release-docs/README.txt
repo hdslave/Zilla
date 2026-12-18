@@ -84,7 +84,7 @@ ENCODERS (four pages of six)
 
 PRESETS
 
-  Classic 16, Shortwave 77, Deep Oracle, Whisper Line, Tape Choir, Arcade Robot, Chorale 5,
+  Classic 16, Shortwave 77, Deep Oracle, Whisper Line, Tape Choir, Arcade Robot, Chorale 5, Future 16,
   Track Carrier (In L / Aux L+R), Send Split (In L / In R).
 
 INSTALL
@@ -99,7 +99,7 @@ STATUS
   1 skipped: the notes group, which does not apply to an effect) and --unit on
   the ARM build under qemu-arm (34 passed, 0 failed, 0 warnings, 1 skipped). Not
   yet run on a physical SP-16 or in DriftOS, and not yet listened to by ear. The
-  instruction count is an emulated Cortex-A9 figure (58,998.7 average, 59,007 max
+  instruction count is an emulated Cortex-A9 figure (59,180.7 average (Retro), 59,189 max
   per 64-frame callback).
 
 MIT licence; notices in LICENSES.txt.

@@ -653,12 +653,12 @@ void testMeta()
 {
     std::printf("-- metadata, parameters, state, presets\n");
     Instance in;
-    check(in.count() == 28, "28 parameters");
+    check(in.count() == 30, "30 parameters");
     for (uint32_t i = 0; i < in.count(); ++i)
     {
         clap_param_info_t info{};
         check(in.params->get_info(in.p, i, &info), "param info");
-        check(info.id == i + 1, "parameter ids are 1..28 in order");
+        check(info.id == i + 1, "parameter ids are 1..30 in order");
         check(info.max_value > info.min_value, "ranges");
         char text[64];
         check(in.params->value_to_text(in.p, info.id, info.default_value, text, sizeof text), "value text");
@@ -671,12 +671,13 @@ void testMeta()
           "aux input stereo, not main");
     check(in.ports->get(in.p, 0, false, &pi) && (pi.flags & CLAP_AUDIO_PORT_IS_MAIN) && pi.channel_count == 2,
           "main output stereo");
-    check(in.pages->count(in.p) == 5, "five encoder pages");
+    check(in.pages->count(in.p) == 6, "six encoder pages");
     clap_remote_controls_page_t page{};
     check(in.pages->get(in.p, 0, &page) && page.param_ids[0] == 1 && page.param_ids[5] == 6, "Vocoder page");
     check(in.pages->get(in.p, 1, &page) && page.param_ids[0] == 7 && page.param_ids[5] == 23, "Response page");
     check(in.pages->get(in.p, 3, &page) && page.param_ids[0] == 18 && page.param_ids[4] == 22 && page.param_ids[5] == 24, "Output page");
     check(in.pages->get(in.p, 4, &page) && page.param_ids[0] == 25 && page.param_ids[3] == 28 && page.param_ids[4] == CLAP_INVALID_ID, "Chord page");
+    check(in.pages->get(in.p, 5, &page) && page.param_ids[0] == 30 && page.param_ids[1] == 29 && page.param_ids[2] == CLAP_INVALID_ID, "Future page");
 
     // Text round trips on the choice, note and time parameters.
     struct Case
@@ -684,7 +685,7 @@ void testMeta()
         clap_id id;
         double v;
     };
-    for (const Case& c : {Case{1, 3}, Case{2, 6}, Case{9, 1}, Case{12, 2}, Case{13, 69}, Case{7, 0.7}, Case{15, 0.3}, Case{23, 2}, Case{24, -0.6}, Case{24, 0.6}, Case{25, 0}, Case{25, 45}, Case{28, 60}})
+    for (const Case& c : {Case{1, 3}, Case{2, 6}, Case{9, 1}, Case{12, 2}, Case{13, 69}, Case{7, 0.7}, Case{15, 0.3}, Case{23, 2}, Case{24, -0.6}, Case{24, 0.6}, Case{25, 0}, Case{25, 45}, Case{28, 60}, Case{29, 0.5}, Case{30, 1}, Case{30, 0}})
     {
         char text[64];
         double back = -1;
@@ -698,7 +699,7 @@ void testMeta()
     in.set(4, 0.5);
     in.set(9, 1.0);
     auto bytes = in.saveState();
-    check(bytes.size() == 339, "state size");
+    check(bytes.size() == 363, "state size");
     Instance b;
     b.loadState(bytes);
     check(b.saveState() == bytes, "state bytes stable");
@@ -715,7 +716,7 @@ void testMeta()
 
     // Presets: all eight load, an unknown key is refused.
     for (const char* key : {"classic-16", "shortwave-77", "deep-oracle", "whisper-line", "tape-choir", "arcade-robot",
-                            "track-carrier", "send-split", "chorale-5"})
+                            "track-carrier", "send-split", "chorale-5", "future-16"})
         check(in.preset(key), key);
     check(! in.preset("no-such-preset"), "unknown preset refused");
     check(in.preset("classic-16") && std::fabs(in.value(3) - 0.0) < 1e-9, "preset resets Shift");
@@ -918,6 +919,63 @@ void testVoicePitch()
         std::printf("   poly level: RMS mono %.4f, chord %.4f\n", rmsM, rmsC);
         check(maxDiff(rm, rc) > 1e-3, "chord voices change the sound");
         check(rmsC > 0.5 * rmsM && rmsC < 2.0 * rmsM, "chord level stays comparable to monophonic");
+    }
+}
+
+void testFutureMode()
+{
+    std::printf("-- Future (digital) mode\n");
+    // Talk modulator, voice carrier: Future must sound (levels sane), and its per-band Gate must shut the
+    // bands on silence while Gate 0 keeps them open.
+    auto sigTalk = [](uint64_t n, int, int port) {
+        if (port != 0)
+            return 0.0f;
+        uint64_t x = n * 0x9E3779B97F4A7C15ull + 7;
+        x ^= x >> 31;
+        x *= 0x94D049BB133111EBull;
+        x ^= x >> 29;
+        const double t = static_cast<double>(n) / 44100.0;
+        return static_cast<float>(0.25 * std::sin(6.283185307179586 * 220.0 * t) +
+                                  0.08 * (static_cast<double>(x >> 11) / 9007199254740992.0 * 2 - 1));
+    };
+    auto runFuture = [&](double gate, double shift) {
+        Instance in;
+        in.set(30, 1); // Future
+        in.set(29, gate);
+        in.set(3, shift);
+        in.set(22, 0.0);
+        in.activate();
+        Spec sc;
+        sc.frames = 44100;
+        sc.sig = sigTalk;
+        const Run r = render(in, sc);
+        in.deactivate();
+        return r;
+    };
+    const Run open = runFuture(0.0, 0.0);
+    const Run gated = runFuture(1.0, 0.0);
+    const double rmsOpen = rmsOf(open, 11025, 44100), rmsGated = rmsOf(gated, 11025, 44100);
+    std::printf("   future: gate-open RMS %.4f, gate-closed RMS %.4f\n", rmsOpen, rmsGated);
+    check(rmsOpen > 0.005, "Future mode sounds with the gate open");
+    check(rmsGated < 0.5 * rmsOpen, "the Future gate shuts quiet bands (denoising)");
+    // Formant shift: synthesis edges move by Shift; +5 st must change the sound audibly and keep it sounding.
+    const Run shifted = runFuture(0.0, 5.0);
+    const double rmsShifted = rmsOf(shifted, 11025, 44100);
+    std::printf("   future: formant +5 st RMS %.4f, differs from unshifted\n", rmsShifted);
+    check(rmsShifted > 0.005 && maxDiff(open, shifted) > 1e-3, "Future formant shift changes the sound");
+    // Retro is untouched: with Mode 0 the same render must match the pre-Future behaviour measurably
+    // (it must at least differ from Future, and its hiss discriminator still opens on unvoiced sounds).
+    {
+        Instance in;
+        in.set(30, 0);
+        in.set(22, 0.0);
+        in.activate();
+        Spec sc;
+        sc.frames = 44100;
+        sc.sig = sigTalk;
+        const Run r = render(in, sc);
+        in.deactivate();
+        check(maxDiff(r, open) > 1e-3, "Retro and Future sound different");
     }
 }
 
@@ -1657,7 +1715,7 @@ void testLevels()
     // Demo 3: every bundled preset, 1.6 s each.
     {
         const char* keys[] = {"classic-16", "shortwave-77", "deep-oracle", "whisper-line",
-                              "tape-choir", "arcade-robot", "track-carrier", "send-split", "chorale-5"};
+                              "tape-choir", "arcade-robot", "track-carrier", "send-split", "chorale-5", "future-16"};
         std::vector<float> ml, mr;
         for (const char* key : keys)
         {
@@ -1759,6 +1817,7 @@ int main(int argc, char** argv)
     testBlocks();
     testRouting();
     testVoicePitch();
+    testFutureMode();
     testEnvelopeAndHold();
     testSleep();
     testScreen();

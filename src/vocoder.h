@@ -50,9 +50,11 @@ enum VocoderParam : clap_id
     kNote2,
     kNote3,
     kNote4,
-    kNote5
+    kNote5,
+    kGate,
+    kMode
 };
-constexpr uint32_t kParamCount = 28;
+constexpr uint32_t kParamCount = 30;
 inline uint32_t paramIndex(VocoderParam id)
 {
     return id - 1;
@@ -128,6 +130,9 @@ class Vocoder final : public PluginBase
     explicit Vocoder(const clap_host_t* host);
 
     static constexpr uint32_t kBands = 16;
+    // Shared by the Retro and Future engines (vocoder.cpp / future.cpp).
+    static constexpr float kFutureMakeup = 2.6f; // Future wet gain (single-stage bank; calibrated to the test signal)
+    static constexpr uint32_t kLpfMask[4] = {0xFFFFFFFFu, 0u, 0u, 0u}; // lane 0 of group 0 is the band-0 low-pass
     static constexpr uint32_t kControlFrames = 16; // the control rate: envelopes, tuning and the bank coefficients
 
     VocoderScreen& screen() { return screen_; }
@@ -185,7 +190,12 @@ class Vocoder final : public PluginBase
     // and its register allocation -- is exactly the monophonic one when the chord is off.
     void renderSpanPoly(uint32_t from, uint32_t to, const float* inL, const float* inR, const float* auxL,
                         const float* auxR, float* outL, float* outR);
+    // Future-mode span renderer (its own compiled body for the same reason as renderSpanPoly).
+    void renderSpanFuture(uint32_t from, uint32_t to, const float* inL, const float* inR, const float* auxL,
+                          const float* auxR, float* outL, float* outR);
     void processSegment(const float* mod, const float* carrier, float* wet, uint32_t n);
+    void updateFutureBankCoefficients(float shift, float spread);
+    void processSegmentFuture(const float* mod, const float* carrier, float* wet, uint32_t n);
     void addHissNoise(float* carBuf, uint32_t n);
     // Chord-note update (voices 2..5) at control rate, in its own function so its branches cannot bloat
     // controlTick (measured: inlining it grew controlTick by ~900 bytes and cost ~800 instructions/call).
@@ -206,11 +216,14 @@ class Vocoder final : public PluginBase
     // Per-sample parameter ramps (output stage) and per-control-tick ramps (bank and voice tuning).
     Ramp mixS_, driveS_, sibS_, gainS_, vlevelS_, balS_;
     Ramp shiftT_, spreadT_, sharpT_, tolT_, attackT_, releaseT_, sibHzT_, cutoffT_, resoT_, toneT_, pitchT_;
+    Ramp gateT_; // Future per-band noise gate threshold (0..1), control-rate
     // Chord notes 2..5 glide with the same ramp length as the base note (set wherever pitchT_ is lengthed).
     Ramp pitch2T_, pitch3T_, pitch4T_, pitch5T_;
     float lastShift_ = 1e9f, lastSpread_ = 1e9f, lastSharp_ = 1e9f, lastTol_ = 1e9f;
     float lastAttack_ = 1e9f, lastRelease_ = 1e9f, lastSibHz_ = 1e9f, lastCut_ = 1e9f, lastRes_ = 1e9f, lastTone_ = 1e9f;
     float lastPitch_ = 1e9f;
+    float lastGate_ = 1e9f;
+    bool futureBankDirty_ = true; // Future coefficients rebuild when Shift/Spread/Gate change
     float lastPitch2_ = 1e9f, lastPitch3_ = 1e9f, lastPitch4_ = 1e9f, lastPitch5_ = 1e9f;
 
     // Envelope followers, sibilance (the DIRECT high channel) and tone.
@@ -218,6 +231,7 @@ class Vocoder final : public PluginBase
     float smCoef_ = 0.01f;      // the post-follower smoothing pole (fixed 2 ms)
     float sm2Coef_ = 0.02f;     // a second smoothing pole (fixed 1 ms): more ripple trim, negligible cost
     int hissMode_ = 1;          // 0 Buzz, 1 Hiss+Buzz, 2 Hiss (the Moog front-panel HISS/BUZZ mode)
+    int engineMode_ = 0;        // 0 Retro (Bode/Moog analog simulation), 1 Future (digital, Radias/Vocodex-style)
     // Hiss/Buzz discriminator and pink-noise generator (Bode 7702): the analyzer's upper bands against all
     // sixteen decide voiced "buzz" (external carrier) vs unvoiced "hiss" (pink noise), which replaces the
     // carrier input of the synthesis VCAs in Hiss+Buzz mode.
@@ -307,6 +321,10 @@ class Vocoder final : public PluginBase
     std::atomic<uint8_t> levels_[kBands];
     uint8_t shownLevels_[kBands] {};
     VocoderScreen screen_{*this};
+    // Future-mode per-band storage, kept OUTSIDE Bands at the object's end: enlarging Bands measurably
+    // perturbs the Retro path's code generation (+1,100 guest instructions measured for two unused arrays).
+    alignas(16) float fGain_[kBands] {}; // Future synthesis gains (no polarity alternation, no tilt)
+    alignas(16) float fGate_[kBands] {}; // Future per-band gate levels (thresholded envelopes)
 };
 
 } // namespace syl
