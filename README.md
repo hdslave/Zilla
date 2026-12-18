@@ -34,10 +34,13 @@ bands and shaped by them. Both are routable:
   `Gate` and `Mode` live on the Future page; `Attack`, `Release` and `Sharp` also reach the Future bank and
   followers (Sharp scales the Future band Q about 3.0 at 50 %). Retro behaviour is unchanged.
 - **VF11**: a third `Mode` choice voiced after the MAM VF-11 / FAT PCP330 Procoder / Next! VX-11 / VOX-II
-  (all the same MAM-built 11-band analog unit, the "Intergalactic" vocoder): the Future engine with eleven-band
-  grouping (paired bands share one gain, top trims rolled off for the hardware's dark tilt), a Filter-style
-  sensitivity offset in the gate law (the Gate knob; every band partly open, carrier bleed at silence), and a
-  VUD-style white-noise layer that substitutes for the carrier on unvoiced modulators.
+  (all the same MAM-built 11-band analog unit, the "Intergalactic" vocoder) with the Boss VT-1's Robot recipe
+  (fixed carrier pitch, free formant): true hardware crossover edges (190/270/395/575/845/1245/1830/2690/
+  3950/5810/8500 Hz) across our 16 lanes with paired gains, VCA-before-filter synthesis order, a Filter-style
+  CV offset in the gate law (the Gate knob; bands partly open, carrier bleed at silence at the preset's
+  setting), per-band VUD white-noise substitution at the top synthesis VCAs on unvoiced sounds, and a gentle
+  tick-rate analysis compressor. The `vf11-11` preset sets the dark raw-saw carrier (B2, low cutoff) the
+  hardware's internal VCO is used with.
 - **Carrier**: the built-in five-voice synth (Note plus Note 2–5, up to five oscillators summed into one
   four-pole Moog-style ladder low-pass with a touch of input-stage saturation, analog pitch drift and two
   brightness shelves; with only Note set it is exactly the old monophonic voice), or any of the same
@@ -377,7 +380,7 @@ On this Mac (2026-12-18, revision 23), with `sp16plugins` at `7e9603d` and `sp16
 - `syllable-plugin-test` (this repo's test host) passes on the desktop and, cross-built, under `qemu-arm` (ALL OK,
   40 s): metadata and parameter text (including `NN% Buzz` / `Balanced` / `NN% Hiss`), state and presets,
   block-size invariance, all six modulator and seven carrier routings differing pairwise, aux input driving the
-  vocoder, note tracking (C3 vs D#3 on 130.8/155.6 Hz: 0.0000/0.0000 and 0.0001/0.0000), five-voice chord (weakest chord tone 1.154e-6 vs monophonic E4 1.786e-9; RMS mono 0.0767, chord 0.0646), Future mode (gate-open RMS 0.3221 vs gate-closed 0.0993; band separation 70,886x; dynamics: -20 dB input -> 0.21x output; highs follow unvoiced content; Attack fast/slow 2.5/15.0 ms; Release tail short 0.0000 vs long 0.1063; Sharp leakage 8.4x lower at 100 %), VF11 mode (voiced RMS 0.3478 vs Future 0.3608; top share 3.74e-10 vs 1.17e-9; VUD noise power 10.7x Future on an 8 kHz modulator; 1-frame and random blocks bit-identical), Attack (half-rise 15.0 ms
+  vocoder, note tracking (C3 vs D#3 on 130.8/155.6 Hz: 0.0000/0.0000 and 0.0001/0.0000), five-voice chord (weakest chord tone 1.154e-6 vs monophonic E4 1.786e-9; RMS mono 0.0767, chord 0.0646), Future mode (gate-open RMS 0.3221 vs gate-closed 0.0993; band separation 70,886x; dynamics: -20 dB input -> 0.21x output; highs follow unvoiced content; Attack fast/slow 2.5/15.0 ms; Release tail short 0.0000 vs long 0.1063; Sharp leakage 8.4x lower at 100 %), VF11 mode (voiced RMS 0.3753 vs Future 0.3608; VUD noise power 37x Future on an 8 kHz modulator; 1-frame and random blocks bit-identical; preset vf11-11 rms 0.124 peak 0.847), Attack (half-rise 15.0 ms
   fast vs 42.4 ms slow), Release tails (1.0–1.2 s: short 0.0000, long 0.1138), Hold sustaining (0.1539), sleep/wake,
   screen dirty rectangles and both screen versions, formant tracking with 600/1800 Hz tones (600 Hz modulator:
   600 Hz 2.70e-5 vs 1800 Hz 1.64e-9; 1800 Hz modulator: 1800 Hz 1.01e-5 vs 600 Hz 3.36e-9), coherent bank sweep
