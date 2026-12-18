@@ -335,6 +335,7 @@ class Vocoder final : public PluginBase
     float futHighsGain_ = 1.0f; // Future DIRECT-highs level, updated once per segment from the band-power ratio
     // VF11 (mode 2) VUD state: white-noise generator feeding the synthesis VCAs when the modulator is
     // unvoiced, plus the per-segment unvoiced amount. Kept at the object end (layout safety, rev 16).
+    float vf11CompGain_ = 1.0f;  // VF11 analysis compressor gain (tick-rate, from modulator envelope)
     float vf11NoiseFilt_ = 0.0f;
     uint32_t vf11NoiseState_ = 0x2545F491u;
     float vf11Unvoiced_ = 0.0f;

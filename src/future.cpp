@@ -48,6 +48,24 @@ void Vocoder::updateFutureBankCoefficients(float shift, float spread, float shar
     edge[0] = 50.0f;
     for (uint32_t k = 1; k < 17; ++k)
         edge[k] = 159.0f * std::exp2(kBaseLog[k] * w);
+    if (engineMode_ == 2)
+    {
+        // VF-11 crossover edges (rev 23): the hardware's crossover points, not the Moog 1/3-octave
+        // edges. Our 16 lanes sit on the hardware's 11 bands (paired lanes share a centre area);
+        // Spread still widens/narrows the ladder geometrically around 190 Hz so the front panel
+        // keeps working. Band 0 is the hardware's 50-190 low-pass channel.
+        static const float kVfEdges[17] = {50.0f, 190.0f, 228.0f, 270.0f, 330.0f, 395.0f, 575.0f, 700.0f,
+                                           845.0f, 1030.0f, 1245.0f, 1830.0f, 2280.0f, 2690.0f, 3950.0f,
+                                           5810.0f, 8500.0f};
+        const float base = 190.0f;
+        edge[0] = 50.0f;
+        for (uint32_t k = 1; k < 17; ++k)
+        {
+            float e = kVfEdges[k];
+            edge[k] = base * std::exp2(std::log2(e / base) * w);
+        }
+        edge[16] = 8500.0f * std::exp2(std::log2(8500.0f / base) * (w - 1.0f));
+    }
     const float maxF = 0.42f * fs;
     const float shiftOct = shift / 12.0f;
     const float qs = 3.0f * std::exp2(2.0f * (sharp - 0.5f)); // Sharp 50 % = Q 3.0; 0 % = 1.5, 100 % = 6.0
@@ -62,7 +80,8 @@ void Vocoder::updateFutureBankCoefficients(float shift, float spread, float shar
     // at Q 3.0 the low-pass output would peak +9.5 dB at the cutoff and boom the bottom band.
     const float kLp = 1.41421356f;
     {
-        const float fA = std::min(std::max(159.0f, 20.0f), maxF);
+        const float lpHz = engineMode_ == 2 ? edge[1] : 159.0f;
+        const float fA = std::min(std::max(lpHz, 20.0f), maxF);
         const float gA = std::tan(kPi * fA / fs);
         bands_.anA1[0] = 1.0f / (1.0f + gA * (gA + kLp));
         bands_.anA2[0] = gA * bands_.anA1[0];
@@ -70,7 +89,7 @@ void Vocoder::updateFutureBankCoefficients(float shift, float spread, float shar
         bands_.anB1[0] = topA1;
         bands_.anB2[0] = topA2;
         bands_.anB3[0] = topA3;
-        const float fS = std::min(std::max(159.0f * std::exp2(shiftOct), 20.0f), maxF);
+        const float fS = std::min(std::max(lpHz * std::exp2(shiftOct), 20.0f), maxF);
         const float gS = std::tan(kPi * fS / fs);
         bands_.syA1[0] = 1.0f / (1.0f + gS * (gS + kLp));
         bands_.syA2[0] = gS * bands_.syA1[0];
@@ -109,22 +128,22 @@ void Vocoder::updateFutureBankCoefficients(float shift, float spread, float shar
         // the follower links the paired bands' envelopes (see runFollowers) so the ear hears eleven
         // bands, not sixteen.
         static const float kVf11Trim[kBands] = {
-            1.00f, // b0  LP 50-159        -> VF 100 (low-pass channel)
-            0.70f, // b1  178              -> VF 225
-            1.00f, // b2  224              -> VF 225
-            0.80f, // b3  283              -> VF 330
-            0.90f, // b4  356              -> VF 330
-            1.00f, // b5  449              -> VF 470
-            0.85f, // b6  566              -> VF 700
-            1.00f, // b7  713              -> VF 700
-            0.85f, // b8  898              -> VF 1030
-            0.90f, // b9  1131             -> VF 1030
-            1.00f, // b10 1426             -> VF 1500
-            0.80f, // b11 1796             -> VF 2280
-            0.85f, // b12 2263             -> VF 2280
-            0.60f, // b13 2851             -> VF 3300
-            0.45f, // b14 3592             -> VF 4700
-            0.50f  // b15 4526             -> VF 4700 (+9000 channel skirt)
+            1.00f, // b0  LP 50-190        -> VF 100
+            0.85f, // b1  190-228          -> VF 225 (lower half)
+            1.00f, // b2  228-270          -> VF 225 (upper half)
+            0.85f, // b3  270-330          -> VF 330 (lower half)
+            1.00f, // b4  330-395          -> VF 330 (upper half)
+            1.00f, // b5  395-575          -> VF 470
+            0.85f, // b6  575-700          -> VF 700 (lower half)
+            1.00f, // b7  700-845          -> VF 700 (upper half)
+            0.85f, // b8  845-1030         -> VF 1030 (lower half)
+            1.00f, // b9  1030-1245        -> VF 1030 (upper half)
+            1.00f, // b10 1245-1830        -> VF 1500
+            0.85f, // b11 1830-2280        -> VF 2280 (lower half)
+            1.00f, // b12 2280-2690        -> VF 2280 (upper half)
+            0.90f, // b13 2690-3950        -> VF 3300
+            0.85f, // b14 3950-5810        -> VF 4700
+            0.58f  // b15 5810-8500+       -> VF 9000 HP (rolled off, the hardware top is quiet)
         };
         const float scale = kVf11Makeup / kFutureMakeup;
         fGain_[0] *= scale;
@@ -148,13 +167,16 @@ void Vocoder::updateFutureTargets()
     const float fAtt = 1.0f - (1.0f - attCoef_) * (1.0f - attCoef_);
     const float fRel = 1.0f - (1.0f - relCoef_) * (1.0f - relCoef_);
     const bool vf11 = engineMode_ == 2;
-    const float vfOff = vf11 ? gateV * gateV * 0.02f : 0.0f;
+    // VF-11 Filter offset (rev 23): the hardware adds the offset to the envelope *control voltage*
+    // after detection, so gain = sqrt(max(env-thr,0)) + off with off from the Gate knob. At the
+    // preset's Gate (0.35) the bleed is a whisper of carrier at silence - the manual's setup point.
+    const float vfOff = vf11 ? gateV * 0.007f : 0.0f;
     for (uint32_t i = 0; i < kBands; ++i)
     {
         float excess = bands_.env[i] - thr;
         if (excess < 0.0f)
             excess = 0.0f;
-        float t = std::sqrt(excess + vfOff);
+        float t = std::sqrt(excess) + vfOff;
         if (hold_)
             t = fGate_[i];
         fTgt_[i] = t;
@@ -183,6 +205,22 @@ void Vocoder::updateFutureTargets()
 // states and scratch layout, so switching modes needs no state reset beyond the coefficients.
 void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float* wet, uint32_t n)
 {
+    // VF-11 VUD noise (rev 23): one filtered-white-noise sample per frame, generated once per segment
+    // in mode 2 so every band group shares the same sequence (block-split invariant: the sequence
+    // depends only on sample index). Injected per-band at the synthesis VCA inputs below.
+    float vfNoise[kSeg] = {};
+    if (engineMode_ == 2 && vf11Unvoiced_ > 0.0f)
+    {
+        for (uint32_t k = 0; k < n; ++k)
+        {
+            vf11NoiseState_ ^= vf11NoiseState_ << 13;
+            vf11NoiseState_ ^= vf11NoiseState_ >> 17;
+            vf11NoiseState_ ^= vf11NoiseState_ << 5;
+            const float white = static_cast<float>(static_cast<int32_t>(vf11NoiseState_)) * (1.0f / 2147483648.0f);
+            vf11NoiseFilt_ += 0.35f * (white - vf11NoiseFilt_);
+            vfNoise[k] = vf11NoiseFilt_;
+        }
+    }
 #if defined(__ARM_NEON)
     const float32x4_t smv = vdupq_n_f32(smCoef_);
     const uint32x4_t zeroMask = vdupq_n_u32(0u);
@@ -219,7 +257,7 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
     // envScratch - the synthesis filter consumes the gain register directly in the same loop.
     // Identical intrinsics in identical order per sample; only the scratch store/load pair and
     // the second loop's overhead are removed. Kept only while the bench and the audio hash agree.
-    auto runFollowerSynthesis = [&](auto lpfTag, uint32_t b)
+    const auto runFollowerSynthesisT = [&](auto lpfTag, uint32_t b, auto vfTag)
     {
         constexpr bool LPF = decltype(lpfTag)::value;
         const float32x4_t a1 = vld1q_f32(&bands_.syA1[b]);
@@ -233,6 +271,8 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
         const float32x4_t tgt = vld1q_f32(&fTgt_[b]);
         const float32x4_t coef = vld1q_f32(&fCoef_[b]);
         float32x4_t gain = vld1q_f32(&fGate_[b]);
+        constexpr bool VF = decltype(vfTag)::value;
+        const float vcaU = (VF && b >= 12) ? vf11Unvoiced_ : 0.0f;
         for (uint32_t k = 0; k < n; ++k)
         {
             float32x4_t vca;
@@ -248,15 +288,27 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
             {
                 vca = vmulq_f32(gain, gg);
             }
-            // Digital order: filter the carrier first, then apply the (gated) envelope gain.
-            const float32x4_t y = vdupq_n_f32(carrier[k]);
+            // Mode 1 (digital): filter first, gain after. Mode 2 (VF-11 hardware order): the VCA
+            // precedes the synthesis band-pass, so bands ring naturally after the envelope closes.
+            float32x4_t y;
+            if constexpr (VF)
+            {
+                // Per-band VUD replacement (groups b>=12, bands 12-15): the noise takes over the VCA
+                // input as the unvoiced amount rises, through the same synthesis band-passes.
+                const float blended = carrier[k] * (1.0f - vcaU) + vfNoise[k] * vcaU * 2.2f;
+                y = vmulq_f32(vdupq_n_f32(blended), vca);
+            }
+            else
+            {
+                y = vdupq_n_f32(carrier[k]);
+            }
             float32x4_t v3 = vsubq_f32(y, sp2);
             float32x4_t v1 = vaddq_f32(vmulq_f32(a1, sp1), vmulq_f32(a2, v3));
             float32x4_t v2 = vaddq_f32(vaddq_f32(sp2, vmulq_f32(a2, sp1)), vmulq_f32(a3, v3));
             sp1 = vsubq_f32(vaddq_f32(v1, v1), sp1);
             sp2 = vsubq_f32(vaddq_f32(v2, v2), sp2);
             const float32x4_t band = LPF ? vbslq_f32(sel, v2, v1) : v1; // single-stage (parked stage skipped)
-            vst1q_f32(&envScratch_[k][b], vmulq_f32(band, vca));
+            vst1q_f32(&envScratch_[k][b], VF ? band : vmulq_f32(band, vca));
         }
         if (! hold)
             vst1q_f32(&bands_.env[b], env);
@@ -265,17 +317,36 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
         vst1q_f32(&fGate_[b], gain);
     };
 
-    for (uint32_t b = 0; b < kBands; b += 4)
+    if (engineMode_ == 2)
     {
-        if (b == 0)
+        for (uint32_t b = 0; b < kBands; b += 4)
         {
-            runAnalysisFilter(std::true_type{}, b);
-            runFollowerSynthesis(std::true_type{}, b);
+            if (b == 0)
+            {
+                runAnalysisFilter(std::true_type{}, b);
+                runFollowerSynthesisT(std::true_type{}, b, std::true_type{});
+            }
+            else
+            {
+                runAnalysisFilter(std::false_type{}, b);
+                runFollowerSynthesisT(std::false_type{}, b, std::true_type{});
+            }
         }
-        else
+    }
+    else
+    {
+        for (uint32_t b = 0; b < kBands; b += 4)
         {
-            runAnalysisFilter(std::false_type{}, b);
-            runFollowerSynthesis(std::false_type{}, b);
+            if (b == 0)
+            {
+                runAnalysisFilter(std::true_type{}, b);
+                runFollowerSynthesisT(std::true_type{}, b, std::false_type{});
+            }
+            else
+            {
+                runAnalysisFilter(std::false_type{}, b);
+                runFollowerSynthesisT(std::false_type{}, b, std::false_type{});
+            }
         }
     }
     // Mirror the power envelope into bands_.sm2 (Retro's meter/sleep source): publishLevels sqrt's
@@ -299,17 +370,7 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
         float32x2_t sum2 = vadd_f32(vget_low_f32(sum4), vget_high_f32(sum4));
         sum2 = vpadd_f32(sum2, sum2);
         float wsum = vget_lane_f32(sum2, 0);
-        if (engineMode_ == 2 && vf11Unvoiced_ > 0.0f)
-        {
-            // One-pole filtered white noise (the hardware's hiss is band-limited by the top
-            // synthesis bands; a single 8 kHz-ish pole approximates their summed response).
-            vf11NoiseState_ ^= vf11NoiseState_ << 13;
-            vf11NoiseState_ ^= vf11NoiseState_ >> 17;
-            vf11NoiseState_ ^= vf11NoiseState_ << 5;
-            const float white = static_cast<float>(static_cast<int32_t>(vf11NoiseState_)) * (1.0f / 2147483648.0f);
-            vf11NoiseFilt_ += 0.35f * (white - vf11NoiseFilt_);
-            wsum += vf11NoiseFilt_ * vf11Unvoiced_ * 0.9f;
-        }
+        // (VF-11 VUD noise now enters per-band at the synthesis VCA inputs; see runFollowerSynthesis.)
         wet[k] = wsum;
     }
 
@@ -349,23 +410,14 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
                 env += (r2 > env ? fAtt : fRel) * (r2 - env);
                 gain += coef * (tgt - gain);
             }
-            const float y = carrier[k];
+            const float y = engineMode_ == 2 ? ((i >= 12 ? carrier[k] * (1.0f - vf11Unvoiced_) + vfNoise[k] * vf11Unvoiced_ * 2.2f : carrier[k]) * gain * g) : carrier[k];
             v3 = y - t2;
             const float c1 = sa1 * t1 + sa2 * v3;
             const float c2 = t2 + sa2 * t1 + sa3 * v3;
             t1 = 2.0f * c1 - t1;
             t2 = 2.0f * c2 - t2;
             const float syo = lpf ? c2 : c1; // single-stage (parked stage skipped)
-            wet[k] += syo * gain * g;
-            if (engineMode_ == 2 && i >= 11 && vf11Unvoiced_ > 0.0f)
-            {
-                vf11NoiseState_ ^= vf11NoiseState_ << 13;
-                vf11NoiseState_ ^= vf11NoiseState_ >> 17;
-                vf11NoiseState_ ^= vf11NoiseState_ << 5;
-                const float white = static_cast<float>(static_cast<int32_t>(vf11NoiseState_)) * (1.0f / 2147483648.0f);
-                vf11NoiseFilt_ += 0.35f * (white - vf11NoiseFilt_);
-                wet[k] += vf11NoiseFilt_ * vf11Unvoiced_ * 0.18f * gain;
-            }
+            wet[k] += (engineMode_ == 2 ? syo : syo * gain * g);
         }
         bands_.an1S1[i] = p1;
         bands_.an1S2[i] = p2;

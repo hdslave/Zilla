@@ -475,6 +475,7 @@ void Vocoder::clearFilters()
         fCoef_[i] = 0.0f;
     }
     futHighsGain_ = 1.0f;
+    vf11CompGain_ = 1.0f;
     vf11NoiseFilt_ = 0.0f;
     vf11NoiseState_ = 0x2545F491u;
     vf11Unvoiced_ = 0.0f;
@@ -1604,6 +1605,22 @@ void Vocoder::renderSpanFuture(uint32_t from, uint32_t to, const float* inL, con
             // coefficient is the constant for one 16-frame tick at the 37-frame time constant
             // (1 - exp(-16*0.02696) = 0.3506; no libm on the audio thread).
             updateFutureTargets();
+            if (engineMode_ == 2)
+            {
+                // VF-11 analysis compressor (rev 23): gentle downward gain riding on the summed band
+                // power, updated per tick (block-split invariant). Soft knee above a reference level:
+                // loud vowels are pulled down ~6 dB, quiet consonants untouched - the hardware's
+                // consistency punch. Gain is applied to the modulator samples in the fill loop below.
+                float tot = 0.0f;
+                for (uint32_t b = 0; b < kBands; ++b)
+                    tot += bands_.env[b];
+                const float lvl = std::sqrt(tot > 0.0f ? tot : 0.0f); // ~band-RMS sum scale
+                const float over = lvl - 1.15f;
+                const float targetG = over > 0.0f ? std::exp(-over * 0.55f) : 1.0f;
+                vf11CompGain_ += 0.3506f * (targetG - vf11CompGain_);
+                if (vf11CompGain_ < 0.55f)
+                    vf11CompGain_ = 0.55f;
+            }
             {
                 float total = 0.0f, high = 0.0f;
                 for (uint32_t b = 0; b < kBands; ++b)
@@ -1722,7 +1739,7 @@ void Vocoder::renderSpanFuture(uint32_t from, uint32_t to, const float* inL, con
                 const float pv = carRoute_.prev == 0 ? voice : pickCarInput(carRoute_.prev, l, r, al, ar);
                 car = pv + f * (cv - pv);
             }
-            modBuf_[k] = mod;
+            modBuf_[k] = engineMode_ == 2 ? mod * vf11CompGain_ : mod;
             // Moog Hiss/Buzz Balance: in Hiss+Buzz mode it sets the relative gain of the external carrier
             // ("buzz", 1 - 0.65 b) and of the internal pink-noise carrier plus DIRECT highs ("hiss", 1 + b)
             // entering the synthesis VCAs, rather than merely tilting the finished output.
