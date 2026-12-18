@@ -32,7 +32,9 @@ bands and shaped by them. Both are routable:
   highs that follow the sound (prominent on unvoiced content, tucked to 15 % under vowels), and a clean output
   stage (Drive still rounds it). `Shift` is the formant shift on the Future synthesis edges, as on the Radias;
   `Gate` and `Mode` live on the Future page; `Attack`, `Release` and `Sharp` also reach the Future bank and
-  followers (Sharp scales the Future band Q about 3.0 at 50 %). Retro behaviour is unchanged.
+  followers (Sharp scales the Future band Q about 3.0 at 50 %). In Future the gate is a soft knee in the
+  Radias manner (Threshold + GateSens): below threshold a band is attenuated to a whisper rather than cut,
+  and the bank carries a mild presence/resonance trim with lifted DIRECT highs. Retro behaviour is unchanged.
 - **VF11**: a third `Mode` choice voiced after the MAM VF-11 / FAT PCP330 Procoder / Next! VX-11 / VOX-II
   (all the same MAM-built 11-band analog unit, the "Intergalactic" vocoder): the Future engine with eleven-band
   grouping (paired bands share one gain, top trims rolled off for the hardware's dark tilt), a Filter-style
@@ -210,7 +212,7 @@ Ten bundled factory presets (load keys are permanent):
 | `track-carrier` | Track Carrier | Modulator from `In L`, carrier from `Aux L+R` (for hosts with a routed aux input) |
 | `send-split` | Send Split | Modulator from `In L`, carrier from `In R` (the SEND FX / dual-mono routing) |
 | `chorale-5` | Chorale 5 | Five-voice C-major carrier (C3 E3 G3 C4 E4) through one shared ladder, slower 60 ms glide, longer release for singing chords |
-| `future-16` | Future 16 | The digital Future engine: single-stage Q 3.0 bands, subtractive-denoise power followers (dynamics preserved), Gate 18 %, sound-following DIRECT highs |
+| `future-16` | Future 16 | The Radias-leaning digital engine: resonant presence trim, soft-knee gate (quiet consonants whisper instead of vanishing), brighter DIRECT highs, Sharp 62 % / Tone 58 % |
 | `vf11-11` | VF11 Eleven | The MAM VF-11 voicing: 11-band-linked gains with dark top trims, Filter-style sensitivity offset (Gate 35 %), VUD white-noise substitution on unvoiced sounds |
 
 ## Sound design: what is vintage here
@@ -323,7 +325,7 @@ multiply-add (VFPv4 is not legal). A 64-frame callback at 44.1 kHz is 1.45 ms.
   that kept calling process (checked against the conformance kit's sleep modes).
 - **Measured**: with the default `Classic 16` patch and the conformance kit's test signal, after warm-up, a 64-frame
   `process` call costs **59,176.7 guest instructions average, 59,185 max** in Retro mode (GCC 11.4, `qemu-arm -cpu cortex-a9`,
-  AArch32 NEON path; Future mode 62,474.7, VF11 mode 64,554.7 (rev 19; rev 18 Future was 66,722.7 before the tick-target follower, Retro unchanged); 58,998.7 in revision 15, 58,289.7 in revision 13, 58,019.7 in revision 12, 57,575.7 in revisions 10 and 11, 57,110.7 in revision 9, 59,407.8 in revision 8, 59,600.6 in revision 7, 61,041.3 in
+  AArch32 NEON path; Future mode 63,118.7, VF11 mode 64,038.7 (rev 20 Radias pass; rev 19 was 62,474.7 / 64,554.7, Retro unchanged); 58,998.7 in revision 15, 58,289.7 in revision 13, 58,019.7 in revision 12, 57,575.7 in revisions 10 and 11, 57,110.7 in revision 9, 59,407.8 in revision 8, 59,600.6 in revision 7, 61,041.3 in
   revision 6, 61,272.5 in revision 5, 64,432.8 in revision 4, 47,291.5 with the 4-pole bank before the 2× voice
   and high-passes, 34,221 with the earlier 2-pole banks). The switched DIRECT gate, Hiss-mode synthesized hiss
   and VCA-input Balance add about 0.8 % over revision 9; the wet output-stage saturation adds about 1.3 % over
@@ -362,7 +364,7 @@ the same toolchain file and run it with `--unit` (as the sp16plugins guide descr
 
 ### What was run, and the results
 
-On this Mac (2026-12-17, revision 19), with `sp16plugins` at `7e9603d` and `sp16plugins-check 0.2.0`:
+On this Mac (2026-12-17, revision 20), with `sp16plugins` at `7e9603d` and `sp16plugins-check 0.2.0`:
 
 - Desktop build (Apple clang, arm64): `sp16plugins-check -j 3 build/Syllable.clap` —
   **25 passed, 0 failed, 0 warnings, 1 skipped** (the skipped group is `notes`, which applies to instruments;

@@ -101,6 +101,18 @@ void Vocoder::updateFutureBankCoefficients(float shift, float spread, float shar
         bands_.syB3[i] = topA3;
         fGain_[i] = kFutureMakeup * kv2;
     }
+    if (engineMode_ == 1)
+    {
+        static const float kRadiasTrim[kBands] = {
+            1.00f, 1.00f, 1.02f, 1.04f, 1.06f, 1.08f, 1.10f, 1.12f,
+            1.10f, 1.08f, 1.12f, 1.16f, 1.14f, 1.10f, 1.05f, 0.98f};
+        fGain_[0] *= kRadiasTrim[0];
+        for (uint32_t i = 1; i < kBands; ++i)
+            fGain_[i] *= kRadiasTrim[i];
+        futRadiasHighs_ = 1.18f;
+    }
+    else
+        futRadiasHighs_ = 1.0f;
     if (engineMode_ == 2)
     {
         // VF-11 voicing (rev 19): the hardware units are 11-band crossover vocoders (50 Hz-12.7 kHz,
@@ -148,19 +160,86 @@ void Vocoder::updateFutureTargets()
     const float fAtt = 1.0f - (1.0f - attCoef_) * (1.0f - attCoef_);
     const float fRel = 1.0f - (1.0f - relCoef_) * (1.0f - relCoef_);
     const bool vf11 = engineMode_ == 2;
+    if (hold_)
+    {
+        for (uint32_t i = 0; i < kBands; ++i)
+        {
+            fTgt_[i] = fGate_[i];
+            fCoef_[i] = fRel;
+        }
+        return;
+    }
+#if defined(__ARM_NEON)
+    // Vector targets: ARMv7 has no vector sqrt and scalar sqrtf is a libm call (~24 guest
+    // instructions each; 64 per process call measured +1,550). vsqrtApprox (rsqrt estimate + Newton)
+    // is ~8 vector ops per four bands. The gain smoothing pole hides its ~1e-6 error completely.
+    const float32x4_t thrV = vdupq_n_f32(thr);
+    const float32x4_t zeroV = vdupq_n_f32(0.0f);
+    const float th = std::sqrt(thr);
+    const float32x4_t thV = vdupq_n_f32(th);
+    const float32x4_t kneeLoV = vdupq_n_f32(0.65f * th);
+    const float32x4_t kneeInvV = vdupq_n_f32(th > 1e-9f ? 1.0f / (0.35f * th) : 0.0f);
+    const float32x4_t vfOffV = vdupq_n_f32(vf11 ? gateV * gateV * 0.02f : 0.0f);
+    for (uint32_t b = 0; b < kBands; b += 4)
+    {
+        const float32x4_t env = vld1q_f32(&bands_.env[b]);
+        float32x4_t t;
+        if (vf11)
+        {
+            float32x4_t excess = vmaxq_f32(vsubq_f32(env, thrV), zeroV);
+            t = vsqrtApprox(vaddq_f32(excess, vfOffV));
+        }
+        else
+        {
+            const float32x4_t amp = vsqrtApprox(vmaxq_f32(env, zeroV));
+            float32x4_t hard = vsqrtApprox(vmaxq_f32(vsubq_f32(env, thrV), zeroV));
+            if (th > 1e-9f)
+            {
+                // Soft floor below threshold only: +5% of amp fading out across [0.65th, th].
+                float32x4_t u = vmulq_f32(vsubq_f32(amp, kneeLoV), kneeInvV);
+                u = vmaxq_f32(vminq_f32(u, vdupq_n_f32(1.0f)), zeroV);
+                float32x4_t uu = vmulq_f32(u, vsubq_f32(vdupq_n_f32(3.0f), vmulq_f32(vdupq_n_f32(2.0f), u)));
+                uu = vmulq_f32(uu, u);
+                const uint32x4_t below = vcltq_f32(amp, thV);
+                float32x4_t floorV = vmulq_f32(vdupq_n_f32(0.05f), vmulq_f32(amp, vsubq_f32(vdupq_n_f32(1.0f), uu)));
+                hard = vaddq_f32(hard, vbslq_f32(below, floorV, zeroV));
+            }
+            t = hard;
+        }
+        vst1q_f32(&fTgt_[b], t);
+    }
+#else
     const float vfOff = vf11 ? gateV * gateV * 0.02f : 0.0f;
     for (uint32_t i = 0; i < kBands; ++i)
     {
         float excess = bands_.env[i] - thr;
         if (excess < 0.0f)
             excess = 0.0f;
-        float t = std::sqrt(excess + vfOff);
-        if (hold_)
-            t = fGate_[i];
+        float t;
+        if (vf11)
+        {
+            t = std::sqrt(excess + vfOff);
+        }
+        else
+        {
+            const float amp = std::sqrt(bands_.env[i] > 0.0f ? bands_.env[i] : 0.0f);
+            const float hard = std::sqrt(excess);
+            t = hard;
+            const float th = std::sqrt(thr);
+            if (th > 1e-9f && amp < th)
+            {
+                float u = (amp - 0.65f * th) / (0.35f * th);
+                u = u < 0.0f ? 0.0f : (u > 1.0f ? 1.0f : u);
+                const float uu = u * u * (3.0f - 2.0f * u);
+                t = hard + 0.05f * amp * (1.0f - uu);
+            }
+        }
         fTgt_[i] = t;
-        fCoef_[i] = t > fGate_[i] ? fAtt : fRel;
     }
-    if (vf11 && !hold_)
+#endif
+    for (uint32_t i = 0; i < kBands; ++i)
+        fCoef_[i] = fTgt_[i] > fGate_[i] ? fAtt : fRel;
+    if (vf11)
     {
         static const int8_t kPartner[kBands] = {-1, 2, 1, 4, 3, 6, 5, -1, 9, 8, -1, 12, 11, 14, 13, -1};
         for (uint32_t i = 0; i < kBands; ++i)
@@ -170,7 +249,6 @@ void Vocoder::updateFutureTargets()
             {
                 const float g = std::sqrt(fTgt_[i] * fTgt_[static_cast<uint32_t>(pi)]);
                 fTgt_[i] = fTgt_[static_cast<uint32_t>(pi)] = g;
-                // Re-derive both coefficients against the linked target.
                 fCoef_[i] = g > fGate_[i] ? fAtt : fRel;
                 fCoef_[pi] = g > fGate_[pi] ? fAtt : fRel;
             }

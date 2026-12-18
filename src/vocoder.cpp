@@ -475,6 +475,7 @@ void Vocoder::clearFilters()
         fCoef_[i] = 0.0f;
     }
     futHighsGain_ = 1.0f;
+    futRadiasHighs_ = 1.0f;
     vf11NoiseFilt_ = 0.0f;
     vf11NoiseState_ = 0x2545F491u;
     vf11Unvoiced_ = 0.0f;
@@ -825,7 +826,6 @@ void Vocoder::controlTick()
         lastRelease_ = release;
         attCoef_ = 1.0f - static_cast<float>(std::exp(-1.0 / (units::attackSeconds(attack) * sampleRate_)));
         relCoef_ = 1.0f - static_cast<float>(std::exp(-1.0 / (units::releaseSeconds(release) * sampleRate_)));
-
     }
     if (sibHzV != lastSibHz_)
     {
@@ -1753,7 +1753,7 @@ void Vocoder::renderSpanFuture(uint32_t from, uint32_t to, const float* inL, con
             // The Bode 7702 manual gates the 5080..15000 Hz bypass in the presence of unvoiced "s" sounds in its
             // switched position; here the DIRECT channel follows the same Hiss/Buzz discriminator gate in Hiss
             // and Hiss+Buzz modes, so voiced vowels do not leak high-frequency modulator hiss.
-            sibBuf_[k] = sibLpT_ * sibS_.next() * hissGain * futHighsGain_ *
+            sibBuf_[k] = sibLpT_ * sibS_.next() * hissGain * futHighsGain_ * futRadiasHighs_ *
                          (engineMode_ == 2 ? (1.0f - 0.8f * vf11Unvoiced_) : 1.0f);
 
             carBuf_[k] = car;

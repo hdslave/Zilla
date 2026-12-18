@@ -333,6 +333,7 @@ class Vocoder final : public PluginBase
     alignas(16) float fTgt_[kBands] {};  // Future/VF11 per-tick target gains (tick-aligned: block-split invariant)
     alignas(16) float fCoef_[kBands] {}; // Future per-band gain-pole coefficients for the current tick
     float futHighsGain_ = 1.0f; // Future DIRECT-highs level, updated once per segment from the band-power ratio
+    float futRadiasHighs_ = 1.0f; // Future-only Radias HPF/DIRECT level (1 in VF11/Retro paths)
     // VF11 (mode 2) VUD state: white-noise generator feeding the synthesis VCAs when the modulator is
     // unvoiced, plus the per-segment unvoiced amount. Kept at the object end (layout safety, rev 16).
     float vf11NoiseFilt_ = 0.0f;
