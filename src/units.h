@@ -37,7 +37,8 @@ inline double attackSeconds(double v)
 {
     return 0.001 * std::pow(50.0, v);
 }
-// Envelope follower release: 0..1 -> 5 ms .. 1 s; the default is 20 ms, the Moog's fast analyzer response.
+// Envelope follower release: 0..1 -> 5 ms .. 1 s; the default (value 0.23) is about 16 ms, still the Moog's
+// fast analyzer response, a shade tighter on consonants than the older 20 ms default.
 inline double releaseSeconds(double v)
 {
     return 0.005 * std::pow(200.0, v);

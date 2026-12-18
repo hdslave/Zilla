@@ -169,7 +169,7 @@ const ParamInfo kVocoderParams[kParamCount] = {
     {kSharp, "Sharp", 0, 1, 0.5, kAuto, units::percentText, units::percentFromText},
     {kMix, "Mix", 0, 1, 1, kAuto, units::percentText, units::percentFromText},
     {kAttack, "Attack", 0, 1, 0.46, kAuto, units::attackText, units::attackFromText},
-    {kRelease, "Release", 0, 1, 0.26, kAuto, units::releaseText, units::releaseFromText},
+    {kRelease, "Release", 0, 1, 0.23, kAuto, units::releaseText, units::releaseFromText},
     {kHold, "Hold", 0, 1, 0, kChoice, holdText, holdFromText},
     {kSibilance, "Sibilance", 0, 1, 0.25, kAuto, units::percentText, units::percentFromText},
     {kSibFreq, "Sib freq", 0, 1, 0.52, kAuto, units::sibilanceText, units::sibilanceFromText},
@@ -1196,8 +1196,7 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
                 wet = wet - hpK_ * w1 - w2;
             }
             {
-                // Rational tanh for the wet stage, unity small-signal gain, evaluated with one reciprocal
-                // (the same curve family as softSat, without its long polynomial): z*(27+z^2)/(27+9z^2).
+                // Rational tanh for the wet stage, unity small-signal gain: z*(27+z^2)/(27+9z^2).
                 // The always-on floor pre-gain is 1.15, so normal peaks stay in the gently rounding region.
                 const float z = wet * outSatPre_;
                 const float z2 = z * z;
