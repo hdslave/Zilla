@@ -666,7 +666,7 @@ void Vocoder::controlTick()
         const float n2s = drift2S_ * drift2DC_ + drift2C_ * drift2DS_;
         drift2C_ = n2c;
         drift2S_ = n2s;
-        driftPitch_ = 1.0f + 0.0018f * n1s + 0.0005f * n2s;
+        driftPitch_ = 1.0f + 0.0031f * n1s + 0.0009f * n2s;
     }
     const float shift = shiftT_.next();
     const float spread = spreadT_.next();

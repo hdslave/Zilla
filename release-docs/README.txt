@@ -99,7 +99,7 @@ STATUS
   1 skipped: the notes group, which does not apply to an effect) and --unit on
   the ARM build under qemu-arm (34 passed, 0 failed, 0 warnings, 1 skipped). Not
   yet run on a physical SP-16 or in DriftOS, and not yet listened to by ear. The
-  instruction count is an emulated Cortex-A9 figure (57,575.7 average, 57,584 max
+  instruction count is an emulated Cortex-A9 figure (58,019.7 average, 58,028 max
   per 64-frame callback).
 
 MIT licence; notices in LICENSES.txt.

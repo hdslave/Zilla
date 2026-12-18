@@ -1528,6 +1528,15 @@ void testLevels()
         };
         // The voice's Note walks a little melody (D2 A2 F2 C3 A2 D2) to show the ladder voice and its glide.
         sc.events = {{29400, 13, 31}, {58800, 13, 35}, {88200, 13, 30}, {117600, 13, 31}, {147000, 13, 33}};
+        // Pitch-bent phrases: a final 2.2 s hold with Fine bends (+38, -32, +18 cents) so the glide slope, drift
+        // wobble and ladder tracking can be heard as a continuous analog-style bend, not note steps.
+        // The Fine events only change the voice pitch target; Glide (900 ms in Classic 16) slows the bend into a sweep.
+        for (uint64_t at = 176400; at < frames; at += 2205)
+        {
+            const double ph = static_cast<double>(at - 176400) / 22050.0;
+            const double cents = 34.0 * std::sin(6.283185307179586 * 0.55 * ph) + 12.0 * std::sin(6.283185307179586 * 0.23 * ph + 1.3);
+            sc.events.push_back({at, 14, cents});
+        }
         const Run r = render(in, sc);
         std::printf("   demo voice: rms %.3f, peak %.3f\n", rmsOf(r, 0, r.l.size()), peakOf(r));
         writeNorm("demo-1-voice-carrier", r.l, r.r);
@@ -1583,7 +1592,10 @@ void testLevels()
             sc.sig = [&](uint64_t i, int ch, int port) {
                 const double t = static_cast<double>(i) / 44100.0;
                 const auto melody = [&]() {
-                    const double ph = std::fmod(t * 146.83, 1.0);
+                    // a pitch-bent phrase: base D3 with a slow wobble and an occasional bend up
+                    const double bend = 1.0 + 0.018 * std::sin(6.283185307179586 * 0.9 * t) +
+                                         0.030 * std::pow(0.5 + 0.5 * std::sin(6.283185307179586 * 0.31 * t + 1.0), 3.0);
+                    const double ph = std::fmod(t * 146.83 * bend, 1.0);
                     return static_cast<float>(0.35 * (2.0 * ph - 1.0));
                 };
                 if (auxCarrier)

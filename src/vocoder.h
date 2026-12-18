@@ -252,7 +252,7 @@ class Vocoder final : public PluginBase
         float x1 = (x * voiceInGain_ - voiceK_ * free4) * voiceDenom_;
         // Soft saturation at the ladder input, unity small-signal gain. It rounds the saw's wrap and limits
         // the resonant peak as an analog ladder's input pair does.
-        x1 = softSat(x1 * 0.8f) * 1.25f;
+        x1 = softSat(x1 * 1.30f) * (1.0f / 1.30f) * 1.25f;
         float v = (x1 - s1) * a;
         const float y1 = v + s1;
         const float n1 = y1 + v;
