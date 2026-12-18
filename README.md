@@ -413,8 +413,9 @@ On this Mac (2026-12-18, revision 21), with `sp16plugins` at `7e9603d` and `sp16
   copies of WAVs written by `syllable-plugin-test` into `build/`: a synthetic talk-like modulator with a pitch
   contour and light aspiration through `Classic 16` as a chorale (five voices holding C – Am – F – G chords,
   gliding between them, ending in a pitch-bent C hold), the same
-  modulator through the `Send Split` routing with a saw melody as carrier, and 1.6 s of each preset plus a
-  chorale section) are for
+  modulator through the `Send Split` routing with a saw melody as carrier, 1.6 s of each preset plus a
+  chorale section, and "Intergalactic, planetary / planetary, intergalactic" chanted through the default
+  Retro patch on a low steady carrier) are for
   listening on the Mac; they use a synthetic modulator, not a recorded voice. The WAVs from the test are
   peak-normalised to 0.85 before conversion so each take is easy to audition; the RMS figures printed by the test
   are before that normalisation.

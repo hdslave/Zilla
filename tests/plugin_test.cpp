@@ -572,6 +572,125 @@ std::vector<float> makeTalk(size_t frames)
     return out;
 }
 
+// A synthetic chant modulator for the "Intergalactic" demo: the same formant voice as makeTalk, but the
+// syllable envelopes and vowel targets follow the phrase "intergalactic, planetary" and then the reversed
+// line "planetary, intergalactic" (the Beastie Boys call-and-response), with the hard consonant attacks
+// (t / p / k bursts) and the long sibilant runs the words need. Deterministic, like makeTalk.
+std::vector<float> makeChant(size_t frames)
+{
+    std::vector<float> out(frames, 0.0f);
+    // Vowel tracts (F1,F2,F3,F4) per syllable: ih, er, a, lc-ah, ih(sib), a, eh, ar, ee, a, eh, ar, ee, ih, er, a, lc-ah, ih(sib)
+    static const double V[18][4] = {
+        {530, 1840, 2480, 3500}, // in  (ih)
+        {450, 1350, 2600, 3400}, // ter (er)
+        {730, 1090, 2440, 3400}, // ga  (a)
+        {640, 1190, 2550, 3400}, // lac (ah, darker)
+        {530, 1840, 2480, 3500}, // tic (ih, sibilant tail)
+        {730, 1090, 2440, 3400}, // plan (a)
+        {510, 1900, 2550, 3500}, // e   (eh)
+        {500, 1400, 2600, 3400}, // tar (ar)
+        {270, 2290, 3010, 3600}, // y   (ee)
+        {730, 1090, 2440, 3400}, // plan
+        {510, 1900, 2550, 3500}, // e
+        {500, 1400, 2600, 3400}, // tar
+        {270, 2290, 3010, 3600}, // y
+        {530, 1840, 2480, 3500}, // in
+        {450, 1350, 2600, 3400}, // ter
+        {730, 1090, 2440, 3400}, // ga
+        {640, 1190, 2550, 3400}, // lac
+        {530, 1840, 2480, 3500}  // tic
+    };
+    // Syllable timings: [start, end) seconds; gaps are breaths (silence) so the gate can close between words.
+    static const double T[18][2] = {
+        {0.05, 0.38}, {0.40, 0.72}, {0.74, 1.12}, {1.14, 1.62}, {1.64, 2.18},
+        {2.45, 2.85}, {2.87, 3.12}, {3.14, 3.52}, {3.54, 3.95},
+        {4.35, 4.75}, {4.77, 5.02}, {5.04, 5.42}, {5.44, 5.85},
+        {6.15, 6.48}, {6.50, 6.82}, {6.84, 7.22}, {7.24, 7.72}, {7.74, 8.45}
+    };
+    static const bool sib[18] = {false, false, false, false, true, false, false, false, false,
+                                 false, false, false, false, false, false, false, false, true};
+    static const double sAmp[18] = {0.9, 0.85, 1.0, 0.95, 0.8, 1.0, 0.7, 0.9, 0.85,
+                                    1.0, 0.7, 0.9, 0.85, 0.9, 0.85, 1.0, 0.95, 0.8};
+    // Plosive bursts (t/p/k attacks) at each syllable start, 12 ms shaped noise clicks.
+    static const bool plosive[18] = {false, true, false, true, false, true, false, true, false,
+                                    true, false, true, false, false, true, false, true, false};
+    double f1[4] = {530, 1840, 2480, 3500};
+    double st1[4] = {0, 0, 0, 0}, st2[4] = {0, 0, 0, 0};
+    const double gains[4] = {1.0, 0.85, 0.7, 0.45};
+    double phase = 0.0;
+    const double pi = 3.141592653589793;
+    int cur = -1;
+    for (size_t i = 0; i < frames; ++i)
+    {
+        const double t = static_cast<double>(i) / 44100.0;
+        int idx = -1;
+        for (int k = 0; k < 18; ++k)
+            if (t >= T[k][0] && t < T[k][1]) { idx = k; break; }
+        if (idx < 0)
+        {
+            // breath gap: let filter states ring down naturally, emit nothing
+            cur = -1;
+            continue;
+        }
+        if (idx != cur)
+            cur = idx;
+        const double sp = (t - T[idx][0]) / (T[idx][1] - T[idx][0]); // 0..1 in syllable
+        const double env = std::min(1.0, sp * 14.0) * std::exp(-1.6 * sp) * sAmp[idx];
+        if (sib[idx] && sp > 0.55)
+        {
+            // sibilant tail: mostly noise with the formant buzz ducked (the "tic" hiss)
+        }
+        const double f0 = 118.0 * (1.0 + 0.07 * std::sin(2.0 * pi * 0.7 * t));
+        const double dt = f0 / 44100.0;
+        phase += dt;
+        if (phase >= 1.0)
+            phase -= 1.0;
+        double blep = 0.0;
+        if (phase < dt)
+        {
+            const double u = phase / dt;
+            blep = u + u - u * u - 1.0;
+        }
+        else if (phase > 1.0 - dt)
+        {
+            const double u = (phase - 1.0) / dt;
+            blep = u * u + u + u + 1.0;
+        }
+        const double src = (2.0 * phase - 1.0) - blep;
+        for (int k = 0; k < 4; ++k)
+            f1[k] += (V[idx][k] - f1[k]) * 0.01; // fast tract moves: consonant-to-vowel snap
+        double y = 0;
+        for (int k = 0; k < 4; ++k)
+        {
+            const double g = 2.0 * pi * f1[k] / 44100.0;
+            const double r = 0.985;
+            const double yk = (1.0 - r) * src + 2.0 * r * std::cos(g) * st1[k] - r * r * st2[k];
+            st2[k] = st1[k];
+            st1[k] = yk;
+            y += yk * gains[k];
+        }
+        uint64_t x = static_cast<uint64_t>(i) * 0x9E3779B97F4A7C15ull + 4242;
+        x ^= x >> 29;
+        x *= 0xBF58476D1CE4E5B9ull;
+        x ^= x >> 32;
+        const double nz = static_cast<double>(x >> 11) / 9007199254740992.0 * 2.0 - 1.0;
+        const double duck = (sib[idx] && sp > 0.55) ? 0.25 : 1.0;
+        double v = 1.1 * y * env * duck + 0.05 * src * env * duck + nz * env * 0.06;
+        if (sib[idx])
+            v += nz * std::sin(pi * std::min(1.0, sp * 1.15)) * 0.5 * sAmp[idx];
+        if (plosive[idx] && sp < 0.03)
+            v += nz * (1.0 - sp / 0.03) * 0.6;
+        out[i] = static_cast<float>(v);
+    }
+    double pk = 0;
+    for (float v : out)
+        pk = std::max(pk, static_cast<double>(std::fabs(v)));
+    if (pk > 0)
+        for (float& v : out)
+            v = static_cast<float>(v / pk * 0.6);
+    return out;
+}
+
 // ---- Screen test helpers --------------------------------------------------------------------------------------
 
 struct Surface
@@ -2030,6 +2149,31 @@ void testLevels()
             in.deactivate();
         }
         writeNorm("demo-3-presets", ml, mr);
+    }
+    // Demo 4: "Intergalactic, planetary / planetary, intergalactic" through the default Retro patch
+    // (Classic 16, Mode=Retro, built-in voice carrier) - the phrase the VF-11 made famous, sung by
+    // Syllable's Moog simulation. The chant modulator syllabifies the words with plosive attacks and
+    // sibilant tails; the carrier note is held low and steady like the original's internal oscillator.
+    {
+        const size_t chantFrames = 44100 * 9;
+        const std::vector<float> chant = makeChant(chantFrames + 44100);
+        Instance in;
+        in.preset("classic-16");
+        in.set(30, 0); // Mode = Retro (the locked sound)
+        in.set(13, 36); // carrier Note = C2 (low, steady, like the VF-11 internal VCO at rest)
+        in.set(15, 0.86);
+        in.set(16, 0.18);
+        in.activate();
+        Spec sc;
+        sc.frames = chantFrames;
+        sc.sig = [&](uint64_t n, int, int port) {
+            return port == 0 ? chant[static_cast<size_t>(n) % chant.size()] : 0.0f;
+        };
+        const Run r = render(in, sc);
+        std::printf("   demo intergalactic: rms %.3f, peak %.3f\n", rmsOf(r, 0, r.l.size()), peakOf(r));
+        check(rmsOf(r, 44100, r.l.size()) > 0.01, "intergalactic demo sounds");
+        writeNorm("demo-4-intergalactic", r.l, r.r);
+        in.deactivate();
     }
 }
 } // namespace
