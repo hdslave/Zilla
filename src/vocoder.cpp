@@ -168,7 +168,7 @@ const ParamInfo kVocoderParams[kParamCount] = {
     {kSharp, "Sharp", 0, 1, 0.5, kAuto, units::percentText, units::percentFromText},
     {kMix, "Mix", 0, 1, 1, kAuto, units::percentText, units::percentFromText},
     {kAttack, "Attack", 0, 1, 0.46, kAuto, units::attackText, units::attackFromText},
-    {kRelease, "Release", 0, 1, 0.68, kAuto, units::releaseText, units::releaseFromText},
+    {kRelease, "Release", 0, 1, 0.26, kAuto, units::releaseText, units::releaseFromText},
     {kHold, "Hold", 0, 1, 0, kChoice, holdText, holdFromText},
     {kSibilance, "Sibilance", 0, 1, 0.25, kAuto, units::percentText, units::percentFromText},
     {kSibFreq, "Sib freq", 0, 1, 0.52, kAuto, units::sibilanceText, units::sibilanceFromText},
@@ -663,8 +663,6 @@ void Vocoder::controlTick()
 
 void Vocoder::processSegment(const float* mod, const float* carrier, float* wet, uint32_t n)
 {
-    for (uint32_t k = 0; k < n; ++k)
-        wet[k] = 0.0f;
 #if defined(__ARM_NEON)
     const float32x4_t attv = vdupq_n_f32(attCoef_);
     const float32x4_t relv = vdupq_n_f32(relCoef_);
@@ -770,6 +768,8 @@ void Vocoder::processSegment(const float* mod, const float* carrier, float* wet,
         wet[k] = vget_lane_f32(sum2, 0);
     }
 #else
+    for (uint32_t k = 0; k < n; ++k)
+        wet[k] = 0.0f;
     const bool hold = hold_;
     for (uint32_t i = 0; i < kBands; ++i)
     {

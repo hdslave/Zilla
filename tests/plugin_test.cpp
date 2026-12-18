@@ -868,6 +868,7 @@ void testEnvelopeAndHold()
         // output amplitude follows the band envelopes without the carrier waveform's own swing getting in the way.
         Instance in;
         in.set(7, attackV);
+        in.set(8, 1.0); // long release so the test isolates Attack
         in.set(2, 4); // Carrier = Aux L+R
         in.set(10, 0.0);
         in.activate();
