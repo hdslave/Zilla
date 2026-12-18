@@ -836,6 +836,7 @@ void testVoicePitch()
         in.set(22, 0.0);  // no tolerance scatter
         in.set(15, 1.0);  // carrier LPF wide open (12 kHz)
         in.set(16, 0.0);  // no resonance
+        in.set(23, 0);    // Buzz mode: voice note tracking without the hiss noise carrier
         in.activate();
         Spec sc;
         sc.frames = 44100;
@@ -1058,6 +1059,7 @@ void testFormants()
             in.set(2, 4);    // Carrier = Aux L+R
             in.set(10, 0.0); // sibilance off
             in.set(22, 0.0); // tolerance off
+            in.set(23, 0);   // Buzz mode: filter-bank tracking without the hiss noise carrier
             in.activate();
             Spec sc;
             sc.frames = 44100;
@@ -1092,6 +1094,7 @@ void testFormants()
             in.set(2, 2);    // Carrier = In L (the same signal)
             in.set(10, 0.0); // sibilance off
             in.set(22, 0.0); // tolerance off
+            in.set(23, 0);   // Buzz mode: coherent filter-bank response without the hiss noise carrier
             in.activate();
             Spec sc;
             sc.frames = 44100;
@@ -1150,12 +1153,13 @@ void testFormants()
     {
         Instance in;
         in.set(2, 0);    // Carrier = Voice
-        in.set(11, 0);   // Wave = Saw
+        in.set(12, 0);   // Wave = Saw
         in.set(13, 84);  // Note = C6 (1046.5 Hz)
         in.set(15, 1.0); // Cutoff max (12 kHz)
         in.set(16, 0.0); // Resonance 0
         in.set(10, 0.0); // sibilance off
         in.set(22, 0.0); // tolerance off
+        in.set(23, 0);   // Buzz mode: voice aliasing test without the hiss noise carrier
         in.activate();
         Spec sc;
         sc.frames = 44100;
@@ -1244,6 +1248,65 @@ void testFormants()
     check(modeHigh[2] > 0.01, "Hiss mode passes an 8 kHz modulator");
     check(modeHigh[2] > 2.0 * modeHigh[0], "the direct channel gives Hiss mode its highs beyond Buzz");
     check(modeLow[1] > 0.95 * modeLow[0] && modeLow[1] < 1.1 * modeLow[0], "Hiss+Buzz keeps the voiced bands");
+
+    // Hiss/Buzz discriminator (Bode 7702 voice-activated switching): voiced sounds keep the external carrier;
+    // unvoiced talk syllables open the pink-noise carrier gate in Hiss+Buzz mode, adding upper-band energy
+    // that Buzz mode (which suppresses all hiss) does not have.
+    {
+        const std::vector<float> talk = makeTalk(44100 * 2);
+        auto runTalk = [&](int mode) {
+            Instance in;
+            in.set(23, mode);
+            in.set(10, 0.0); // sibilance off: only the synthesized noise carrier can differ
+            in.set(22, 0.0);
+            in.activate();
+            Spec sc;
+            sc.frames = talk.size();
+            sc.sig = [&](uint64_t n, int, int port) { return port == 0 ? talk[n] : 0.0f; };
+            const Run r = render(in, sc);
+            in.deactivate();
+            return r;
+        };
+        const Run buzz = runTalk(0), mix = runTalk(1);
+        double pb[16], pm[16];
+        bandBalance(buzz.l, 22050, 44100, pb);
+        bandBalance(mix.l, 22050, 44100, pm);
+        double hb = 0, hm = 0;
+        for (int i = 12; i < 16; ++i)
+        {
+            hb += std::pow(10.0, pb[i] / 10.0);
+            hm += std::pow(10.0, pm[i] / 10.0);
+        }
+        const double hissRatio = hm / std::max(1e-30, hb);
+        auto runVoiced = [&](int mode) {
+            Instance in;
+            in.set(23, mode);
+            in.set(10, 0.0);
+            in.set(22, 0.0);
+            in.activate();
+            Spec sc;
+            sc.frames = 44100;
+            sc.sig = [&](uint64_t n, int, int port) {
+                const double t = static_cast<double>(n) / 44100.0;
+                return port == 0 ? static_cast<float>(0.25 * std::sin(6.283185307179586 * 200.0 * t)) : 0.0f;
+            };
+            const Run r = render(in, sc);
+            in.deactivate();
+            return r;
+        };
+        const Run vb = runVoiced(0), vm = runVoiced(1);
+        double db = 0, dm = 0;
+        for (size_t i = 11025; i < 44100; ++i)
+        {
+            db += static_cast<double>(vb.l[i]) * vb.l[i];
+            dm += static_cast<double>(vm.l[i]) * vm.l[i];
+        }
+        const double voicedRatio = dm / std::max(1e-30, db);
+        std::printf("   hiss discriminator: upper-band Hiss+Buzz/Buzz %.2fx; voiced 200 Hz mod power ratio %.4f\n",
+                    hissRatio, voicedRatio);
+        check(hissRatio > 1.3, "the Hiss/Buzz discriminator adds synthesized pink-noise hiss on unvoiced sounds");
+        check(voicedRatio > 0.98 && voicedRatio < 1.02, "the Hiss/Buzz discriminator keeps the carrier for voiced sounds");
+    }
 
     // Band balance with the synthetic talk modulator and the default voice carrier, and white-noise balance.
     {

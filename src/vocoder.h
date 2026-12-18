@@ -157,7 +157,6 @@ class Vocoder final : public PluginBase
         alignas(16) float anB1[kBands] {}, anB2[kBands] {}, anB3[kBands] {};
         alignas(16) float syA1[kBands] {}, syA2[kBands] {}, syA3[kBands] {};
         alignas(16) float syB1[kBands] {}, syB2[kBands] {}, syB3[kBands] {};
-        alignas(16) float qInv[kBands] {}; // stage scaling for unit peak gain; 1.0 for the band-0 low-pass
         alignas(16) float an1S1[kBands] {}, an1S2[kBands] {}; // analyzer, first 2-pole band-pass
         alignas(16) float anS1[kBands] {}, anS2[kBands] {};   // analyzer, second 2-pole band-pass (the band output)
         alignas(16) float sy1S1[kBands] {}, sy1S2[kBands] {}; // synthesizer, first 2-pole band-pass
@@ -178,8 +177,10 @@ class Vocoder final : public PluginBase
     void renderSpan(uint32_t from, uint32_t to, const float* inL, const float* inR, const float* auxL,
                     const float* auxR, float* outL, float* outR);
     void processSegment(const float* mod, const float* carrier, float* wet, uint32_t n);
+    void addHissNoise(float* carBuf, uint32_t n);
+    void updateHissGate();
     void publishLevels();
-    bool quietEnough() const { return bands_.envMax < 1e-5f; }
+    bool quietEnough() const { return bands_.envMax < 1e-5f && hissGate_ == 0.0f; }
     float valueOf(VocoderParam id) const { return static_cast<float>(value(paramIndex(id))); }
 
     Bands bands_;
@@ -199,6 +200,13 @@ class Vocoder final : public PluginBase
     float smCoef_ = 0.01f;      // the post-follower smoothing pole (fixed 2 ms)
     float sm2Coef_ = 0.02f;     // a second smoothing pole (fixed 1 ms): more ripple trim, negligible cost
     int hissMode_ = 1;          // 0 Buzz, 1 Hiss+Buzz, 2 Hiss (the Moog front-panel HISS/BUZZ mode)
+    // Hiss/Buzz discriminator and pink-noise generator (Bode 7702): the analyzer's upper bands against all
+    // sixteen decide voiced "buzz" (external carrier) vs unvoiced "hiss" (pink noise), which replaces the
+    // carrier input of the synthesis VCAs in Hiss+Buzz mode.
+    float hissGate_ = 0.0f, hissAttCoef_ = 0.005f, hissRelCoef_ = 0.001f;
+    float pinkB0_ = 0.0f, pinkB1_ = 0.0f, pinkB2_ = 0.0f;
+    uint32_t noiseState_ = 0x9E3779B9u;
+    uint32_t hissTick_ = 0; // counts control ticks; the discriminator gate updates every 4th tick
     // DIRECT high channel: a true 4th-order Butterworth high-pass (two 2-pole sections, Q 0.5412 and 1.3066,
     // -3 dB on the split) rather than two identical sections.
     float sib1A1_ = 0, sib1A2_ = 0, sib1A3_ = 0, sib1K_ = 1.8477591f;

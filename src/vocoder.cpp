@@ -332,6 +332,10 @@ bool Vocoder::onActivate(double sampleRate)
     sm2Coef_ = 1.0f - static_cast<float>(std::exp(-1.0 / (0.001 * sampleRate)));
     sibLpCoef_ = 1.0f - static_cast<float>(std::exp(-2.0 * 3.14159265358979 * 15000.0 / sampleRate));
     toneFcCoef_ = 1.0f - static_cast<float>(std::exp(-2.0 * 3.14159265358979 * 700.0 / sampleRate));
+    // Hiss/Buzz discriminator gate (updated every 4th control tick: 1.45 ms at 44.1 kHz), 4 ms / 35 ms.
+    const double hissDt = 4.0 * static_cast<double>(kControlFrames) / sampleRate;
+    hissAttCoef_ = 1.0f - static_cast<float>(std::exp(-hissDt / 0.004));
+    hissRelCoef_ = 1.0f - static_cast<float>(std::exp(-hissDt / 0.035));
     // Analog drift: two tiny, fixed pitch LFOs (0.37 Hz and a faster shimmer) rotated with quadrature oscillators
     // once per control tick (a 2.75 ms step at 44.1 kHz, far finer than the LFOs need).
     {
@@ -399,6 +403,8 @@ void Vocoder::clearAudioState()
     drift1C_ = drift2C_ = 1.0f;
     drift1S_ = drift2S_ = 0.0f;
     driftPitch_ = 1.0f;
+    noiseState_ = 0x9E3779B9u;
+    hissTick_ = 0;
     clearFilters();
 }
 
@@ -424,6 +430,8 @@ void Vocoder::clearFilters()
     sib1S1_ = sib1S2_ = sib2S1_ = sib2S2_ = 0.0f;
     sibLpT_ = 0.0f;
     toneLp_ = 0.0f;
+    hissGate_ = 0.0f;
+    pinkB0_ = pinkB1_ = pinkB2_ = 0.0f;
 }
 
 void Vocoder::onReset()
@@ -573,7 +581,6 @@ void Vocoder::updateBankCoefficients(float shift, float spread, float sharp, flo
         bands_.syB1[0] = bands_.anB1[0];
         bands_.syB2[0] = bands_.anB2[0];
         bands_.syB3[0] = bands_.anB3[0];
-        bands_.qInv[0] = 1.0f; // low-pass stages have unity pass-band gain
         bands_.gain[0] = kMakeup * kBand0Trim * std::exp2(kScatterGain[0] * scatterGain);
     }
 
@@ -590,7 +597,10 @@ void Vocoder::updateBankCoefficients(float shift, float spread, float sharp, flo
         const float qx = qs * (rootD - invRootD);
         const float rawPeak = (qs * qs) / (1.0f + qx * qx);
         const float kv = 1.0f / std::sqrt(rawPeak);
-        bands_.qInv[i] = kv;
+        // The filters run unnormalised (raw peak gain ~rawPeak); the follower and synthesis gain absorb
+        // kv^4 so the whole bank output has unit peak gain per band without any per-sample scaling multiplies.
+        const float kv2 = kv * kv;
+        const float kv4 = kv2 * kv2;
         // Analyzer: two stagger-tuned 2-pole band-passes around the scattered band centre.
         const float fcA = fc * std::exp2(kScatterPitchA[i] * scatterOct);
         const float fA1 = std::min(std::max(fcA * invRootD, 20.0f), maxF);
@@ -619,7 +629,7 @@ void Vocoder::updateBankCoefficients(float shift, float spread, float sharp, flo
         // shared crossover, so flipping every other one puts them in phase and removes the comb notch.
         const float polarity = (i & 1u) ? -1.0f : 1.0f;
         const float tilt = std::exp2(kBankTilt * baseOct);
-        bands_.gain[i] = polarity * kMakeup * tilt * std::exp2(kScatterGain[i] * scatterGain);
+        bands_.gain[i] = polarity * kMakeup * tilt * std::exp2(kScatterGain[i] * scatterGain) * kv4;
     }
 }
 void Vocoder::updateVoiceTuning(float cutoff, float resonance)
@@ -639,6 +649,12 @@ void Vocoder::updateVoiceTuning(float cutoff, float resonance)
 
 void Vocoder::controlTick()
 {
+    // Hiss/Buzz discriminator gate every fourth control tick (about 1.45 ms at 44.1 kHz).
+    if (++hissTick_ >= 4)
+    {
+        hissTick_ = 0;
+        updateHissGate();
+    }
     // Analog drift LFOs: rotate their quadrature oscillators once per tick and keep the pitch offset ready.
     {
         const float n1c = drift1C_ * drift1DC_ - drift1S_ * drift1DS_;
@@ -750,8 +766,6 @@ void Vocoder::processSegment(const float* mod, const float* carrier, float* wet,
         const float32x4_t b1 = vld1q_f32(&bands_.anB1[b]);
         const float32x4_t b2 = vld1q_f32(&bands_.anB2[b]);
         const float32x4_t b3 = vld1q_f32(&bands_.anB3[b]);
-        const float qInvS = bands_.qInv[b];
-        const float32x4_t kv = LPF ? vld1q_f32(&bands_.qInv[b]) : vdupq_n_f32(0.0f);
         const uint32x4_t sel = LPF ? lpfMask : zeroMask;
         float32x4_t p1 = vld1q_f32(&bands_.an1S1[b]);
         float32x4_t p2 = vld1q_f32(&bands_.an1S2[b]);
@@ -765,21 +779,13 @@ void Vocoder::processSegment(const float* mod, const float* carrier, float* wet,
             float32x4_t v2 = vaddq_f32(vaddq_f32(p2, vmulq_f32(a2, p1)), vmulq_f32(a3, v3));
             p1 = vsubq_f32(vaddq_f32(v1, v1), p1);
             p2 = vsubq_f32(vaddq_f32(v2, v2), p2);
-            float32x4_t o1;
-            if constexpr (LPF)
-                o1 = vmulq_f32(vbslq_f32(sel, v2, v1), kv);
-            else
-                o1 = vmulq_n_f32(v1, qInvS);
+            const float32x4_t o1 = LPF ? vbslq_f32(sel, v2, v1) : v1;
             v3 = vsubq_f32(o1, q2);
             v1 = vaddq_f32(vmulq_f32(b1, q1), vmulq_f32(b2, v3));
             v2 = vaddq_f32(vaddq_f32(q2, vmulq_f32(b2, q1)), vmulq_f32(b3, v3));
             q1 = vsubq_f32(vaddq_f32(v1, v1), q1);
             q2 = vsubq_f32(vaddq_f32(v2, v2), q2);
-            float32x4_t band;
-            if constexpr (LPF)
-                band = vmulq_f32(vbslq_f32(sel, v2, v1), kv);
-            else
-                band = vmulq_n_f32(v1, qInvS);
+            const float32x4_t band = LPF ? vbslq_f32(sel, v2, v1) : v1;
             vst1q_f32(&envScratch_[k][b], band);
         }
         vst1q_f32(&bands_.an1S1[b], p1);
@@ -829,8 +835,6 @@ void Vocoder::processSegment(const float* mod, const float* carrier, float* wet,
         const float32x4_t b1 = vld1q_f32(&bands_.syB1[b]);
         const float32x4_t b2 = vld1q_f32(&bands_.syB2[b]);
         const float32x4_t b3 = vld1q_f32(&bands_.syB3[b]);
-        const float qInvS = bands_.qInv[b];
-        const float32x4_t kv = LPF ? vld1q_f32(&bands_.qInv[b]) : vdupq_n_f32(0.0f);
         const uint32x4_t sel = LPF ? lpfMask : zeroMask;
         float32x4_t p1 = vld1q_f32(&bands_.sy1S1[b]);
         float32x4_t p2 = vld1q_f32(&bands_.sy1S2[b]);
@@ -838,30 +842,26 @@ void Vocoder::processSegment(const float* mod, const float* carrier, float* wet,
         float32x4_t q2 = vld1q_f32(&bands_.syS2[b]);
         for (uint32_t k = 0; k < n; ++k)
         {
-            const float32x4_t y = vdupq_n_f32(carrier[k]);
+            // Bode/Moog synthesis order: the VCA (envelope x band gain) precedes the band-pass filter, so the
+            // filter rings naturally after an envelope closes. Gain and polarity are constant per band and
+            // commute with the linear filter, so folding them into the VCA gain is equivalent.
+            const float32x4_t vca = vld1q_f32(&envScratch_[k][b]);
+            const float32x4_t y = vmulq_f32(vdupq_n_f32(carrier[k]), vca);
             float32x4_t v3 = vsubq_f32(y, p2);
             float32x4_t v1 = vaddq_f32(vmulq_f32(a1, p1), vmulq_f32(a2, v3));
             float32x4_t v2 = vaddq_f32(vaddq_f32(p2, vmulq_f32(a2, p1)), vmulq_f32(a3, v3));
             p1 = vsubq_f32(vaddq_f32(v1, v1), p1);
             p2 = vsubq_f32(vaddq_f32(v2, v2), p2);
-            float32x4_t o1;
-            if constexpr (LPF)
-                o1 = vmulq_f32(vbslq_f32(sel, v2, v1), kv);
-            else
-                o1 = vmulq_n_f32(v1, qInvS);
+            const float32x4_t o1 = LPF ? vbslq_f32(sel, v2, v1) : v1;
             v3 = vsubq_f32(o1, q2);
             v1 = vaddq_f32(vmulq_f32(b1, q1), vmulq_f32(b2, v3));
             v2 = vaddq_f32(vaddq_f32(q2, vmulq_f32(b2, q1)), vmulq_f32(b3, v3));
             q1 = vsubq_f32(vaddq_f32(v1, v1), q1);
             q2 = vsubq_f32(vaddq_f32(v2, v2), q2);
-            float32x4_t band;
-            if constexpr (LPF)
-                band = vmulq_f32(vbslq_f32(sel, v2, v1), kv);
-            else
-                band = vmulq_n_f32(v1, qInvS);
-            // Overwrite this group's envelope scratch with its four band contributions; the 16 contributions
-            // are summed once after all four groups (one horizontal reduction per frame instead of four).
-            vst1q_f32(&envScratch_[k][b], vmulq_f32(band, vld1q_f32(&envScratch_[k][b])));
+            const float32x4_t band = LPF ? vbslq_f32(sel, v2, v1) : v1;
+            // Overwrite this group's scratch with its four band contributions; the 16 contributions are
+            // summed once after all four groups (one horizontal reduction per frame instead of four).
+            vst1q_f32(&envScratch_[k][b], band);
         }
         vst1q_f32(&bands_.sy1S1[b], p1);
         vst1q_f32(&bands_.sy1S2[b], p2);
@@ -908,7 +908,6 @@ void Vocoder::processSegment(const float* mod, const float* carrier, float* wet,
         float t1 = bands_.sy1S1[i], t2 = bands_.sy1S2[i], u1 = bands_.syS1[i], u2 = bands_.syS2[i];
         float env = bands_.env[i], sm = bands_.sm[i], sm2 = bands_.sm2[i];
         const float g = bands_.gain[i];
-        const float kv = bands_.qInv[i];
         const bool lpf = (i == 0);
         for (uint32_t k = 0; k < n; ++k)
         {
@@ -918,7 +917,7 @@ void Vocoder::processSegment(const float* mod, const float* carrier, float* wet,
             float v2 = p2 + a2 * p1 + a3 * v3;
             p1 = 2.0f * v1 - p1;
             p2 = 2.0f * v2 - p2;
-            const float o1 = (lpf ? v2 : v1) * kv;
+            const float o1 = lpf ? v2 : v1;
             v3 = o1 - q2;
             const float w1 = b1 * q1 + b2 * v3;
             const float w2 = q2 + b2 * q1 + b3 * v3;
@@ -926,27 +925,28 @@ void Vocoder::processSegment(const float* mod, const float* carrier, float* wet,
             q2 = 2.0f * w2 - q2;
             if (! hold)
             {
-                const float band = (lpf ? w2 : w1) * kv;
+                const float band = lpf ? w2 : w1;
                 const float r = band < 0.0f ? -band : band;
                 const float c = r > env ? attCoef_ : relCoef_;
                 env += c * (r - env);
                 sm += smCoef_ * (env - sm);
                 sm2 += sm2Coef_ * (sm - sm2);
             }
-            const float y = carrier[k];
+            // VCA (envelope x band gain) before the band-pass filter, as in the Bode/Moog synthesizer.
+            const float y = carrier[k] * (sm2 * g);
             v3 = y - t2;
             const float c1 = sa1 * t1 + sa2 * v3;
             const float c2 = t2 + sa2 * t1 + sa3 * v3;
             t1 = 2.0f * c1 - t1;
             t2 = 2.0f * c2 - t2;
-            const float s1o = (lpf ? c2 : c1) * kv;
+            const float s1o = lpf ? c2 : c1;
             v3 = s1o - u2;
             const float d1 = sb1 * u1 + sb2 * v3;
             const float d2 = u2 + sb2 * u1 + sb3 * v3;
             u1 = 2.0f * d1 - u1;
             u2 = 2.0f * d2 - u2;
-            const float syo = (lpf ? d2 : d1) * kv;
-            wet[k] += syo * sm2 * g;
+            const float syo = lpf ? d2 : d1;
+            wet[k] += syo;
         }
         bands_.an1S1[i] = p1;
         bands_.an1S2[i] = p2;
@@ -963,6 +963,57 @@ void Vocoder::processSegment(const float* mod, const float* carrier, float* wet,
 #endif
 }
 // ---- One span between events ------------------------------------------------------------------------------------
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+void Vocoder::updateHissGate()
+{
+    if (hissMode_ != 1)
+    {
+        hissGate_ = 0.0f;
+        return;
+    }
+    // The analyzer's upper bands (11..15, 1.8..5.08 kHz) against all sixteen: a voiced vowel carries most of
+    // its envelope in the low and mid bands, an unvoiced sibilant or breath in the upper bands.
+    float total = 0.0f;
+    for (uint32_t i = 0; i < kBands; ++i)
+        total += bands_.sm2[i];
+    const float high = bands_.sm2[11] + bands_.sm2[12] + bands_.sm2[13] + bands_.sm2[14] + bands_.sm2[15];
+    const float ratio = high / (total + 1e-9f);
+    float target = (ratio - 0.30f) * (1.0f / 0.15f);
+    target = std::min(std::max(target, 0.0f), 1.0f);
+    target = target * target * (3.0f - 2.0f * target);
+    const float c = target > hissGate_ ? hissAttCoef_ : hissRelCoef_;
+    hissGate_ += c * (target - hissGate_);
+    // Close the last -40 dB of the release promptly: it is inaudible, and keeping the gate exactly at zero
+    // lets the noise loop be skipped (and the idle path sleep) once a sibilant has passed.
+    if (target <= 0.0f && hissGate_ < 0.01f)
+        hissGate_ = 0.0f;
+    if (hissGate_ < 1e-5f)
+        hissGate_ = 0.0f;
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+void Vocoder::addHissNoise(float* carBuf, uint32_t n)
+{
+    const float gate = hissGate_;
+    const float open = 1.0f - gate;
+    for (uint32_t k = 0; k < n; ++k)
+    {
+        noiseState_ ^= noiseState_ << 13;
+        noiseState_ ^= noiseState_ >> 17;
+        noiseState_ ^= noiseState_ << 5;
+        const float white = static_cast<float>(static_cast<int32_t>(noiseState_)) * (1.0f / 2147483648.0f);
+        pinkB0_ = 0.99765f * pinkB0_ + 0.0990460f * white;
+        pinkB1_ = 0.96300f * pinkB1_ + 0.2965164f * white;
+        pinkB2_ = 0.57000f * pinkB2_ + 1.0526913f * white;
+        const float pink = (pinkB0_ + pinkB1_ + pinkB2_ + 0.1848f * white) * 0.35f;
+        carBuf[k] = carBuf[k] * open + pink * gate;
+    }
+}
 
 void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const float* inR, const float* auxL,
                          const float* auxR, float* outL, float* outR)
@@ -1073,7 +1124,6 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
                 car = pv + f * (cv - pv);
             }
             modBuf_[k] = mod;
-            carBuf_[k] = car;
 
             // The Moog vocoder's DIRECT high channel: the program above the split (default 5.08 kHz) added to the
             // output, two cascaded Butterworth high-passes (24 dB/oct) so only the sibilant region gets through.
@@ -1091,7 +1141,18 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
             const float hp2 = hp1 - sib2K_ * g1 - g2;
             sibLpT_ += sibLpCoef_ * (hp2 - sibLpT_); // 15 kHz roof: Moog's 5080..15000 Hz DIRECT channel
             sibBuf_[k] = sibLpT_ * sibS_.next();
+
+            carBuf_[k] = car;
         }
+
+        // Hiss/Buzz gate: in Hiss+Buzz mode, unvoiced sounds replace the carrier input of the synthesis VCAs
+        // with the Bode 7702's internal pink noise. The noise loop lives in its own function so its code does
+        // not disturb the register allocation of renderSpan's main loop; when the gate is closed it is one
+        // branch per segment.
+        if (hissGate_ > 0.0f)
+            addHissNoise(carBuf_, n);
+        else
+            pinkB0_ = pinkB1_ = pinkB2_ = 0.0f;
 
         processSegment(modBuf_, carBuf_, wetBuf_, n);
 
