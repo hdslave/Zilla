@@ -232,7 +232,7 @@ static_assert(Vocoder::kBands == 16, "the scatter tables list sixteen bands");
 // default channeliser here (Spread 50 %); every band is a 4-pole band-pass (two cascaded 2-pole stages) whose -3 dB
 // edges sit on the Moog crossover frequencies.
 constexpr float kMakeup = 20.0f;   // overall wet-path gain (set against the test signal, see README)
-constexpr float kBankTilt = -0.1f; // per-octave band trim above 159 Hz (negative: high bands trimmed)
+constexpr float kBankTilt = -0.05f; // per-octave band trim above 159 Hz (negative: high bands trimmed)
 constexpr float kBand0Trim = 0.2f; // the wide 50..159 Hz low band sits this far below the 159 Hz band
 constexpr float kSynQScale = 0.8f; // synthesis bands are a little wider than the analysis bands (flatter sum)
 constexpr float kRumbleHz = 45.0f; // 2-pole Butterworth high-pass on the modulator and the wet output
@@ -323,12 +323,13 @@ bool Vocoder::onActivate(double sampleRate)
     sm2Coef_ = 1.0f - static_cast<float>(std::exp(-1.0 / (0.001 * sampleRate)));
     sibLpCoef_ = 1.0f - static_cast<float>(std::exp(-2.0 * 3.14159265358979 * 15000.0 / sampleRate));
     toneFcCoef_ = 1.0f - static_cast<float>(std::exp(-2.0 * 3.14159265358979 * 700.0 / sampleRate));
-    // Analog drift: two tiny, fixed pitch LFOs (0.37 Hz and a faster shimmer) rotated with quadrature oscillators.
+    // Analog drift: two tiny, fixed pitch LFOs (0.37 Hz and a faster shimmer) rotated with quadrature oscillators
+    // once per control tick (a 2.75 ms step at 44.1 kHz, far finer than the LFOs need).
     {
-        const double w1 = 2.0 * 3.14159265358979 * 0.37 / sampleRate;
+        const double w1 = 2.0 * 3.14159265358979 * 0.37 * kControlFrames / sampleRate;
         drift1DC_ = static_cast<float>(std::cos(w1));
         drift1DS_ = static_cast<float>(std::sin(w1));
-        const double w2 = 2.0 * 3.14159265358979 * 5.3 / sampleRate;
+        const double w2 = 2.0 * 3.14159265358979 * 5.3 * kControlFrames / sampleRate;
         drift2DC_ = static_cast<float>(std::cos(w2));
         drift2DS_ = static_cast<float>(std::sin(w2));
     }
@@ -388,6 +389,7 @@ void Vocoder::clearAudioState()
     phase_ = 0.0f;
     drift1C_ = drift2C_ = 1.0f;
     drift1S_ = drift2S_ = 0.0f;
+    driftPitch_ = 1.0f;
     clearFilters();
 }
 
@@ -591,6 +593,18 @@ void Vocoder::updateVoiceTuning(float cutoff, float resonance)
 
 void Vocoder::controlTick()
 {
+    // Analog drift LFOs: rotate their quadrature oscillators once per tick and keep the pitch offset ready.
+    {
+        const float n1c = drift1C_ * drift1DC_ - drift1S_ * drift1DS_;
+        const float n1s = drift1S_ * drift1DC_ + drift1C_ * drift1DS_;
+        drift1C_ = n1c;
+        drift1S_ = n1s;
+        const float n2c = drift2C_ * drift2DC_ - drift2S_ * drift2DS_;
+        const float n2s = drift2S_ * drift2DC_ + drift2C_ * drift2DS_;
+        drift2C_ = n2c;
+        drift2S_ = n2s;
+        driftPitch_ = 1.0f + 0.0018f * n1s + 0.0005f * n2s;
+    }
     const float shift = shiftT_.next();
     const float spread = spreadT_.next();
     const float sharp = sharpT_.next();
@@ -624,11 +638,17 @@ void Vocoder::controlTick()
         const float fs = static_cast<float>(sampleRate_);
         const float f = std::min(static_cast<float>(units::sibilanceHz(sibHzV)), 0.45f * fs);
         const float g = std::tan(kPi * f / fs);
-        const float k = 1.41421356f; // two cascaded Butterworth high-passes: 24 dB/oct above the DIRECT split
-        sibHpK_ = k;
-        sibHpA1_ = 1.0f / (1.0f + g * (g + k));
-        sibHpA2_ = g * sibHpA1_;
-        sibHpA3_ = g * sibHpA2_;
+        // 4th-order Butterworth high-pass: two 2-pole sections with Q 0.5412 and 1.3066 (-3 dB on the split,
+        // 24 dB/oct above it), the Moog DIRECT channel's crossover.
+        const float k1 = 1.8477591f, k2 = 0.7653669f;
+        sib1K_ = k1;
+        sib2K_ = k2;
+        sib1A1_ = 1.0f / (1.0f + g * (g + k1));
+        sib1A2_ = g * sib1A1_;
+        sib1A3_ = g * sib1A2_;
+        sib2A1_ = 1.0f / (1.0f + g * (g + k2));
+        sib2A2_ = g * sib2A1_;
+        sib2A3_ = g * sib2A2_;
     }
     if (cutV != lastCut_ || resV != lastRes_)
     {
@@ -882,16 +902,7 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
             float voice = 0.0f;
             if (needVoice)
             {
-                // Two tiny fixed pitch LFOs (0.37 Hz and 5.3 Hz) give the oscillator an analog drift.
-                const float n1c = drift1C_ * drift1DC_ - drift1S_ * drift1DS_;
-                const float n1s = drift1S_ * drift1DC_ + drift1C_ * drift1DS_;
-                drift1C_ = n1c;
-                drift1S_ = n1s;
-                const float n2c = drift2C_ * drift2DC_ - drift2S_ * drift2DS_;
-                const float n2s = drift2S_ * drift2DC_ + drift2C_ * drift2DS_;
-                drift2C_ = n2c;
-                drift2S_ = n2s;
-                const float inc = voiceInc_ * (1.0f + 0.0018f * drift1S_ + 0.0005f * drift2S_);
+                const float inc = voiceInc_ * driftPitch_;
                 const float halfInc = 0.5f * inc;
                 // 2x oversampled voice: oscillator, ladder saturation and brightness shelves at 2 fs, then a
                 // 16-tap windowed-sinc decimator back to the host rate.
@@ -958,17 +969,17 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
             // The Moog vocoder's DIRECT high channel: the program above the split (default 5.08 kHz) added to the
             // output, two cascaded Butterworth high-passes (24 dB/oct) so only the sibilant region gets through.
             float h3 = mod - sib1S2_;
-            const float h1 = sibHpA1_ * sib1S1_ + sibHpA2_ * h3;
-            const float h2 = sib1S2_ + sibHpA2_ * sib1S1_ + sibHpA3_ * h3;
+            const float h1 = sib1A1_ * sib1S1_ + sib1A2_ * h3;
+            const float h2 = sib1S2_ + sib1A2_ * sib1S1_ + sib1A3_ * h3;
             sib1S1_ = 2.0f * h1 - sib1S1_;
             sib1S2_ = 2.0f * h2 - sib1S2_;
-            const float hp1 = mod - sibHpK_ * h1 - h2;
+            const float hp1 = mod - sib1K_ * h1 - h2;
             h3 = hp1 - sib2S2_;
-            const float g1 = sibHpA1_ * sib2S1_ + sibHpA2_ * h3;
-            const float g2 = sib2S2_ + sibHpA2_ * sib2S1_ + sibHpA3_ * h3;
+            const float g1 = sib2A1_ * sib2S1_ + sib2A2_ * h3;
+            const float g2 = sib2S2_ + sib2A2_ * sib2S1_ + sib2A3_ * h3;
             sib2S1_ = 2.0f * g1 - sib2S1_;
             sib2S2_ = 2.0f * g2 - sib2S2_;
-            const float hp2 = hp1 - sibHpK_ * g1 - g2;
+            const float hp2 = hp1 - sib2K_ * g1 - g2;
             sibLpT_ += sibLpCoef_ * (hp2 - sibLpT_); // 15 kHz roof: Moog's 5080..15000 Hz DIRECT channel
             sibBuf_[k] = sibLpT_ * sibS_.next();
         }

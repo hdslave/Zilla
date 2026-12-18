@@ -195,7 +195,10 @@ class Vocoder final : public PluginBase
     float smCoef_ = 0.01f;      // the post-follower smoothing pole (fixed 2 ms)
     float sm2Coef_ = 0.02f;     // a second smoothing pole (fixed 1 ms): more ripple trim, negligible cost
     int hissMode_ = 1;          // 0 Buzz, 1 Hiss+Buzz, 2 Hiss (the Moog front-panel HISS/BUZZ mode)
-    float sibHpA1_ = 0, sibHpA2_ = 0, sibHpA3_ = 0, sibHpK_ = 1.41421356f;
+    // DIRECT high channel: a true 4th-order Butterworth high-pass (two 2-pole sections, Q 0.5412 and 1.3066,
+    // -3 dB on the split) rather than two identical sections.
+    float sib1A1_ = 0, sib1A2_ = 0, sib1A3_ = 0, sib1K_ = 1.8477591f;
+    float sib2A1_ = 0, sib2A2_ = 0, sib2A3_ = 0, sib2K_ = 0.7653669f;
     float sib1S1_ = 0, sib1S2_ = 0, sib2S1_ = 0, sib2S2_ = 0;
     float sibLpCoef_ = 0.2f, sibLpT_ = 0; // 15 kHz one-pole low-pass: the Moog DIRECT channel spans 5080..15000 Hz
     float toneLp_ = 0, toneFcCoef_ = 0.1f, toneLowGain_ = 1, toneHighGain_ = 1;
@@ -207,6 +210,7 @@ class Vocoder final : public PluginBase
     float voiceS_[4] = {0, 0, 0, 0};
     float drift1C_ = 1.0f, drift1S_ = 0.0f, drift1DC_ = 1.0f, drift1DS_ = 0.0f;
     float drift2C_ = 1.0f, drift2S_ = 0.0f, drift2DC_ = 1.0f, drift2DS_ = 0.0f;
+    float driftPitch_ = 1.0f; // 1 + the two drift LFOs' pitch offset, updated once per control tick
     // The built-in carrier voice's own spectral voicing: two first-order shelves that tilt it up by about
     // (f / 159 Hz)^0.65 (about +3.9 dB of power per octave above 159 Hz, within +-1 dB from 178 Hz to 4.5 kHz),
     // so a low saw note lands in the 16 bands with the same warm, even balance as a flat (noise) carrier would.

@@ -71,10 +71,10 @@ splits blocks.
   two fixed smoothing poles (2 ms, then 1 ms) that remove the rectifier's pitch-rate ripple so the band gain moves
   smoothly without slowing the few-millisecond analyzer response much. `Hold` freezes them exactly (a 1970s
   vocoder's hold switch).
-- **DIRECT high channel**: what Moog called the Hiss side of the vocoder: the modulator above 5.08 kHz (two
-  Butterworth high-passes, then a 15 kHz one-pole roof, matching Moog's 5080–15000 Hz channel) is added straight
-  to the output at the `Sibilance` level, so "s" and "t" consonants are natural and no noise generator is needed.
-  `Sib freq` sets the split.
+- **DIRECT high channel**: what Moog called the Hiss side of the vocoder: the modulator above 5.08 kHz (a true
+  4th-order Butterworth high-pass — two 2-pole sections with Q 0.5412 and 1.3066, −3 dB on the split — then a
+  15 kHz one-pole roof, matching Moog's 5080–15000 Hz channel) is added straight to the output at the `Sibilance`
+  level, so "s" and "t" consonants are natural and no noise generator is needed. `Sib freq` sets the split.
 - **Hiss/Buzz mode and Balance**: the Moog front-panel controls. `Buzz` sends only the 16 vocoded bands, `Hiss`
   only the DIRECT highs (a whisper-like effect), and `Hiss+Buzz` (default) both; in that mode `Balance` tilts the
   mix from Buzz (left) to Hiss (right): Buzz gain 1 − 0.65·b, Hiss gain 1 + b for b −1 .. +1.
@@ -187,16 +187,17 @@ Eight bundled factory presets (load keys are permanent):
   are 180° apart at their shared crossover and cancel there; the synthesis bank therefore alternates the polarity
   of neighbouring bands and widens them slightly (synthesis Q 0.8 × analysis Q), which brings them in phase and
   gives a smooth recombined sum. A coherent sweep (the same sine on modulator and carrier at all 16 band centres
-  and 15 internal edges) now spans −2.5 .. +2.3 dB across the 15 mid and high bands (4.8 dB; the full 31-point
-  sweep including the deliberately trimmed low band is −11.9 .. +2.3 dB); before the polarity fix the same sweep
+  and 15 internal edges) now spans −3.3 .. +1.6 dB across the 15 mid and high bands (4.9 dB; the full 31-point
+  sweep including the deliberately trimmed low band is −12.7 .. +1.6 dB); before the polarity fix the same sweep
   spanned 15.2 dB.
 - **Moog filter geometry and Constant-Q trim**: each stage output is scaled by 1/Q (unit peak gain), and a fixed
-  per-octave band trim `kBankTilt = −0.1` above 159 Hz with `kBand0Trim = 0.2` on the wide low band keeps the
-  speech-plus-voice balance warm but even (measurements below). No per-note regulation is needed; a single low saw
-  at A1 (55 Hz) has harmonics in every channel.
-- **DIRECT highs 5080–15000 Hz**: the modulator above 5.08 kHz is added straight to the output through a 15 kHz
-  one-pole roof (Moog's published DIRECT channel range), balanced with the bands by `Balance`, giving natural
-  consonants without a noise generator.
+  per-octave band trim `kBankTilt = −0.05` above 159 Hz with `kBand0Trim = 0.2` on the wide low band keeps the
+  speech-plus-voice balance warm but even with a little more presence in the top bands (measurements below). No
+  per-note regulation is needed; a single low saw at A1 (55 Hz) has harmonics in every channel.
+- **DIRECT highs 5080–15000 Hz**: the modulator above 5.08 kHz is added straight to the output through a true
+  4th-order Butterworth high-pass (Q 0.5412 and 1.3066, −3 dB on the split) and a 15 kHz one-pole roof (Moog's
+  published DIRECT channel range), balanced with the bands by `Balance`, giving natural consonants without a
+  noise generator.
 - **Hiss / Buzz selector and Balance**: Moog's mode switch and balance control, with `Buzz` (bands only), `Hiss`
   (direct highs only) and `Hiss+Buzz` with the Balance tilt.
 - **Fast, smooth envelope followers**: asymmetric one-pole attack/release (6 ms / 20 ms by default, matching the
@@ -234,15 +235,17 @@ multiply-add (VFPv4 is not legal). A 64-frame callback at 44.1 kHz is 1.45 ms.
 - **No libm calls and no divides on the hot path.** The ladder and Drive saturate through a division-free
   polynomial, the ladder runs four one-multiply TPT integrators, the 2× voice's 16-tap decimator shifts its
   history and takes its dot product in NEON, the 16 synthesis band contributions are reduced once per frame
-  rather than once per band group, and the NEON path no longer pre-clears the wet scratch it overwrites. Per-sample work is multiplies and adds plus the DIRECT high and 45 Hz
+  rather than once per band group, the NEON path no longer pre-clears the wet scratch it overwrites, and the
+  two analog-drift LFOs advance once per 16-frame control tick instead of every sample (their step is far finer
+  than the 0.37 Hz / 5.3 Hz LFOs need). The plug-in target builds with `-funroll-loops` alongside `-O3`. Per-sample work is multiplies and adds plus the DIRECT high and 45 Hz
   high-pass filters; the only square roots are 16 display-level conversions once per process call.
 - **Sleep**: when the input is silent and the envelopes are down the plug-in clears its filters and returns
   `CLAP_PROCESS_SLEEP`; the built-in oscillator phase is frozen with the rest, so a wake is bit-identical to a host
   that kept calling process (checked against the conformance kit's sleep modes).
 - **Measured**: with the default `Classic 16` patch and the conformance kit's test signal, after warm-up, a 64-frame
-  `process` call costs **61,041.3 guest instructions average, 61,051 max** (GCC 11.4, `qemu-arm -cpu cortex-a9`,
-  AArch32 NEON path; 61,272.5 in the previous revision, 64,432.8 in revision 4, 47,291.5 with the 4-pole bank
-  before the 2× voice and high-passes, 34,221 with the earlier 2-pole banks). The cost is per call regardless of block size. No allocation, locking or file access happens in
+  `process` call costs **59,600.6 guest instructions average, 59,616 max** (GCC 11.4, `qemu-arm -cpu cortex-a9`,
+  AArch32 NEON path; 61,041.3 in the previous revision, 61,272.5 in revision 5, 64,432.8 in revision 4, 47,291.5
+  with the 4-pole bank before the 2× voice and high-passes, 34,221 with the earlier 2-pole banks). The cost is per call regardless of block size. No allocation, locking or file access happens in
   `process`. Reproduce: build `build-unit` with the toolchain file, read the addresses of `bench_begin` / `bench_end`
   with `arm-linux-gnueabi-nm build-unit/syllable-bench`, and run
   `qemu-arm -cpu cortex-a9 -L /opt/sp16/sysroot -plugin <qemu-callback-count.so>,begin=<addr>,end=<addr> ./build-unit/syllable-bench ./build-unit/Syllable.clap 64`
@@ -276,7 +279,7 @@ the same toolchain file and run it with `--unit` (as the sp16plugins guide descr
 
 ### What was run, and the results
 
-On this Mac (2026-12-17, revision 6), with `sp16plugins` at `7e9603d` and `sp16plugins-check 0.2.0`:
+On this Mac (2026-12-17, revision 7), with `sp16plugins` at `7e9603d` and `sp16plugins-check 0.2.0`:
 
 - Desktop build (Apple clang, arm64): `sp16plugins-check -j 3 build/Syllable.clap` —
   **25 passed, 0 failed, 0 warnings, 1 skipped** (the skipped group is `notes`, which applies to instruments;
@@ -291,25 +294,25 @@ On this Mac (2026-12-17, revision 6), with `sp16plugins` at `7e9603d` and `sp16p
 - `syllable-plugin-test` (this repo's test host) passes on the desktop and, cross-built, under `qemu-arm` (ALL OK,
   36 s): metadata and parameter text (including `NN% Buzz` / `Balanced` / `NN% Hiss`), state and presets,
   block-size invariance, all six modulator and seven carrier routings differing pairwise, aux input driving the
-  vocoder, note tracking (C3 vs D#3 on 130.8/155.6 Hz: 0.0001/0.0000 and 0.0001/0.0000), Attack (half-rise 12.5 ms
-  fast vs 39.9 ms slow), Release tails (1.0–1.2 s: short 0.0000, long 0.1139), Hold sustaining (0.1642), sleep/wake,
+  vocoder, note tracking (C3 vs D#3 on 130.8/155.6 Hz: 0.0000/0.0000 and 0.0000/0.0000), Attack (half-rise 12.5 ms
+  fast vs 39.9 ms slow), Release tails (1.0–1.2 s: short 0.0000, long 0.1198), Hold sustaining (0.1727), sleep/wake,
   screen dirty rectangles and both screen versions, formant tracking with 600/1800 Hz tones (600 Hz modulator:
-  600 Hz 1.82e-5 vs 1800 Hz 5.58e-9; 1800 Hz modulator: 1800 Hz 1.03e-5 vs 600 Hz 1.33e-8), coherent bank sweep
+  600 Hz 2.08e-5 vs 1800 Hz 6.81e-9; 1800 Hz modulator: 1800 Hz 1.32e-5 vs 600 Hz 1.58e-8), coherent bank sweep
   (same sine on modulator and carrier across all 16 band centres and 15 internal edges: bands 1..15 span
-  −2.5 .. +2.3 dB, range 4.8 dB; all 31 points −11.9 .. +2.3 dB, range 14.2 dB with the trimmed 50–159 Hz low
+  −3.3 .. +1.6 dB, range 4.9 dB; all 31 points −12.7 .. +1.6 dB, range 14.3 dB with the trimmed 50–159 Hz low
   band), sub-bass high-pass (45 Hz vs 80 Hz: 4.92e-4 vs 7.62e-3, −11.9 dB), saw aliasing (C6 note through
-  band 13, Hann-windowed: 3rd harmonic 3.02e-3, 2992.5 Hz alias 3.68e-9, −59.1 dB), Sibilance opening the
-  8–9.5 kHz DIRECT path (off 1.12e-10, full 1.30e-6), Balance tilting high/low power from 2.14e-4 (Buzz) to
-  8.08e+1 (Hiss), Hiss/Buzz modes (200 Hz modulator: Buzz 0.168, Hiss+Buzz 0.168, Hiss 0.000; 8 kHz modulator:
-  0.008 / 0.175 / 0.174), envelope-tracking correlation 0.95 on the synthetic talk signal, and the band balances
+  band 13, Hann-windowed: 3rd harmonic 4.06e-3, 2992.5 Hz alias 4.86e-9, −59.2 dB), Sibilance opening the
+  8–9.5 kHz DIRECT path (off 1.53e-10, full 1.48e-6), Balance tilting high/low power from 2.85e-4 (Buzz) to
+  8.96e+1 (Hiss), Hiss/Buzz modes (200 Hz modulator: Buzz 0.170, Hiss+Buzz 0.170, Hiss 0.000; 8 kHz modulator:
+  0.009 / 0.194 / 0.194), envelope-tracking correlation 0.95 on the synthetic talk signal, and the band balances
   below.
-- Levels with the kit's test signal at default settings: RMS 0.165, peak 0.578. Synthetic talk through
-  the default patch (voice carrier, A1 saw): RMS 0.042, peak 0.429; the `Classic 16` preset adds +3 dB wet
-  gain (RMS 0.061, peak 0.583). Per-band balances (Welch PSD, dB relative to the
+- Levels with the kit's test signal at default settings: RMS 0.173, peak 0.634. Synthetic talk through
+  the default patch (voice carrier, A1 saw): RMS 0.043, peak 0.437; the `Classic 16` preset adds +3 dB wet
+  gain (RMS 0.062, peak 0.592). Per-band balances (Welch PSD, dB relative to the
   16-band mean, bands: 50–159 Hz, then fifteen four-semitone bands from 159 to 5080 Hz):
-  - talk + default voice: `+5.9 -2.4 +5.9 +1.9 +3.1 +2.6 +0.1 -0.7 -7.0 -10.4 -13.6 -17.5 -21.2 -24.3 -26.4 -29.2`
-  - talk + white-noise carrier: `-2.5 -4.3 +3.7 +2.0 +3.5 +5.4 +4.1 +2.8 -3.5 -6.5 -10.3 -11.6 -14.1 -15.9 -16.8 -16.5`
-  - white noise modulator + white-noise carrier: `-21.0 -17.4 -16.0 -15.0 -12.8 -10.6 -9.2 -7.3 -6.3 -4.1 -1.4 -0.4 +2.1 +3.3 +6.1 +7.3` (the shot-noise tilt of a constant-Q bank; the voice shelves supply the same tilt for the built-in saw)
+  - talk + default voice: `+5.7 -2.6 +5.8 +1.8 +3.2 +2.7 +0.5 -0.4 -6.5 -9.8 -12.9 -16.8 -20.2 -23.4 -25.2 -28.0`
+  - talk + white-noise carrier: `-2.9 -4.6 +3.4 +1.8 +3.5 +5.4 +4.3 +3.0 -3.2 -6.1 -9.8 -11.1 -13.3 -15.1 -15.8 -15.5`
+  - white noise modulator + white-noise carrier: `-22.3 -18.6 -17.1 -16.1 -13.8 -11.5 -10.0 -7.9 -6.8 -4.5 -1.7 -0.6 +2.0 +3.3 +6.2 +7.4` (the shot-noise tilt of a constant-Q bank; the voice shelves supply the same tilt for the built-in saw)
   - the narrow talk-signal spectrum itself (no vocoder): `+9.3 -18.1 +4.5 -9.1 +1.5 +1.5 -0.6 -2.1 -10.7 -11.5 -17.9 -19.0 -23.0 -24.5 -26.8 -27.9`
   The default voice tracks the talk spectrum within a few dB across the mid bands and rolls off gently to
   −30 dB at the top band; band 1 (159–200 Hz) sits near the mean because the A1 saw's third harmonic (165 Hz)
@@ -351,11 +354,13 @@ On this Mac (2026-12-17, revision 6), with `sp16plugins` at `7e9603d` and `sp16p
   and 2.780 at Spread 50 %, Sharp 50 %); Spread mapping 0.8 + 0.4·Spread; the 50..159 Hz low band and the 2540 Hz
   off-grid separator; unit-peak 1/Q scaling of each band-pass stage; synthesis Q 0.8 × analysis Q with alternating
   synthesis-band polarity (the polarity fix and width factor are chosen here, not from the Moog); `kBankTilt =
-  −0.1` and `kBand0Trim = 0.2`; attack 1 .. 50 ms, release 5 ms .. 1 s (default 20 ms = value 0.26, chosen to
-  match the Moog's fast analyzer response), the 2 ms + 1 ms post-follower smoothing poles; the 15 kHz roof on the DIRECT channel; Balance gains 1 − 0.65·b and 1 + b; ladder feedback 3.2 ×
+  −0.05` and `kBand0Trim = 0.2`; attack 1 .. 50 ms, release 5 ms .. 1 s (default 20 ms = value 0.26, chosen to
+  match the Moog's fast analyzer response), the 2 ms + 1 ms post-follower smoothing poles; the 4th-order Butterworth DIRECT high-pass (Q 0.5412 /
+  1.3066) with its 15 kHz roof; Balance gains 1 − 0.65·b and 1 + b; ladder feedback 3.2 ×
   Resonance, input gain 1 + 0.75 k, cutoff mapping 80 × 150^v, the ladder input's division-free degree-11
   polynomial soft saturation for the rational-`tanh` curve (max error 0.003, sat at ±1.25, unity small-signal gain
-  at z = 0.8·x); the two drift LFOs (0.37 Hz at ±0.18 %, 5.3 Hz at ±0.05 %); the two
+  at z = 0.8·x); the two drift LFOs (0.37 Hz at ±0.18 %, 5.3 Hz at ±0.05 %, advanced once per 16-frame
+  control tick); the two
   brightness shelves (260 Hz / 1.23 kHz and 2.37 kHz / 7.62 kHz, fitted to `(f/159)^0.65`); the 2× oversampled
   voice with a 16-tap Blackman-windowed-sinc decimator (cutoff 0.42 fs); the 45 Hz 2-pole Butterworth high-passes
   on the modulator and the wet output; the A1 default note; voice level −9 dB; the overall wet constant

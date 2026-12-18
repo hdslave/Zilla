@@ -7,7 +7,7 @@ a wide 50..159 Hz low band, then fifteen four-semitone (major-third) bands from 
 5080 Hz, each split by a 4-pole (two cascaded 2-pole) band-pass filter; a phase-aligned
 synthesis bank (alternating band polarity, slightly wider synthesis bands); 45 Hz rumble
 high-passes on the modulator and wet output; a DIRECT high channel above 5080 Hz
-(Sibilance, 5080..15000 Hz); the Hiss / Buzz selector and Balance; smooth envelope
+(4th-order Butterworth split, Sibilance, 5080..15000 Hz); the Hiss / Buzz selector and Balance; smooth envelope
 followers (two ripple-trimming poles) with a fast attack and 20 ms release default (the
 Moog's fast analyzer response; up to 1 s for singing tails); analog tolerance.
 
@@ -89,7 +89,7 @@ STATUS
   1 skipped: the notes group, which does not apply to an effect) and --unit on
   the ARM build under qemu-arm (34 passed, 0 failed, 0 warnings, 1 skipped). Not
   yet run on a physical SP-16 or in DriftOS, and not yet listened to by ear. The
-  instruction count is an emulated Cortex-A9 figure (61,041.3 average, 61,051 max
+  instruction count is an emulated Cortex-A9 figure (59,600.6 average, 59,616 max
   per 64-frame callback).
 
 MIT licence; notices in LICENSES.txt.

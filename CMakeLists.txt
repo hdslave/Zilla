@@ -29,7 +29,7 @@ sp16plugins_add_plugin(Syllable
 set_source_files_properties(src/vocoder.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-  target_compile_options(Syllable PRIVATE -Wall -Wextra -Wno-unused-parameter)
+  target_compile_options(Syllable PRIVATE -Wall -Wextra -Wno-unused-parameter -funroll-loops)
 endif()
 
 if(UNIX)
