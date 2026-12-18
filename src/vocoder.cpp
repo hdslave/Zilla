@@ -468,6 +468,9 @@ void Vocoder::clearFilters()
     toneLp_ = 0.0f;
     hissGate_ = 0.0f;
     sibEnvCtrl_ = 0.0f;
+    for (uint32_t i = 0; i < kBands; ++i)
+        fGate_[i] = 0.0f;
+    futHighsGain_ = 1.0f;
     pinkB0_ = pinkB1_ = pinkB2_ = 0.0f;
 }
 
@@ -807,6 +810,7 @@ void Vocoder::controlTick()
         lastSharp_ = sharp;
         lastTol_ = tol;
         updateBankCoefficients(shift, spread, sharp, tol);
+        futureBankDirty_ = true; // Future edges/Q follow Shift/Spread/Sharp too (rebuilt lazily)
     }
     if (attack != lastAttack_ || release != lastRelease_)
     {
@@ -814,6 +818,7 @@ void Vocoder::controlTick()
         lastRelease_ = release;
         attCoef_ = 1.0f - static_cast<float>(std::exp(-1.0 / (units::attackSeconds(attack) * sampleRate_)));
         relCoef_ = 1.0f - static_cast<float>(std::exp(-1.0 / (units::releaseSeconds(release) * sampleRate_)));
+
     }
     if (sibHzV != lastSibHz_)
     {
@@ -1754,7 +1759,7 @@ void Vocoder::renderSpanFuture(uint32_t from, uint32_t to, const float* inL, con
         if (futureBankDirty_)
         {
             futureBankDirty_ = false;
-            updateFutureBankCoefficients(shiftT_.value(), spreadT_.value());
+            updateFutureBankCoefficients(shiftT_.value(), spreadT_.value(), sharpT_.value());
         }
         processSegmentFuture(modBuf_, carBuf_, wetBuf_, n);
 

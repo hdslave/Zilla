@@ -32,11 +32,12 @@ inline float32x4_t vsqrtApprox(float32x4_t x)
 
 // ---- Future mode: the digital (Radias/Vocodex-style) bank ---------------------------------------------------
 // One 2-pole band-pass per band on both sides (the second vector stage parks at maxF, as band 0 does in
-// Retro), constant-Q=3.0: narrower than the first cut (Q 1.4), so neighbouring bands reject each other by
-// ~14 dB instead of ~5 dB and formants stay distinct. No stagger, polarity alternation, tilt or scatter. Analysis
+// Retro), constant-Q about 3.0 at Sharp 50 % (Sharp scales Q by 2^(2*(sharp-0.5))): narrower bands so
+// neighbouring bands reject each other and formants stay distinct. No stagger, polarity alternation, tilt
+// or scatter. Analysis
 // and synthesis use the same edges (Formant Shift = the Shift control, in semitones, on the synthesis side
 // only, like the Radias FrmntSft/FcOffset). Gains carry the kv^2 normalisation of the single stage.
-void Vocoder::updateFutureBankCoefficients(float shift, float spread)
+void Vocoder::updateFutureBankCoefficients(float shift, float spread, float sharp)
 {
     const float fs = static_cast<float>(sampleRate_);
     static const float kBaseLog[17] = {0.0f,     0.0f,     0.33097f, 0.66440f, 0.99546f, 1.33097f,
@@ -49,7 +50,7 @@ void Vocoder::updateFutureBankCoefficients(float shift, float spread)
         edge[k] = 159.0f * std::exp2(kBaseLog[k] * w);
     const float maxF = 0.42f * fs;
     const float shiftOct = shift / 12.0f;
-    const float qs = 3.0f; // digital constant-Q, tuned for band separation at zero extra cost (coefficient-only)
+    const float qs = 3.0f * std::exp2(2.0f * (sharp - 0.5f)); // Sharp 50 % = Q 3.0; 0 % = 1.5, 100 % = 6.0
     const float k = 1.0f / qs;
     const float kv = 1.0f / qs; // single-stage peak gain is Q, so the gain fold is kv^2
     const float kv2 = kv * kv;
@@ -109,6 +110,27 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
 {
 #if defined(__ARM_NEON)
     const float32x4_t smv = vdupq_n_f32(smCoef_);
+    // Attack/Release shaping coefficients for this segment (see runFollowers): the per-sample loop
+    // keeps rev 17's single fixed pole - a per-sample compare/select in that loop measured +5,500
+    // guest instructions per call through codegen knock-on, so the shaping runs once per segment.
+    // 1-(1-c)^n by binary exponentiation (no libm on the audio thread: exp/log cost thousands here).
+    auto segCoef = [](float c, uint32_t n) {
+        float base = 1.0f - c;
+        float acc = 1.0f;
+        uint32_t m = n;
+        while (m)
+        {
+            if (m & 1u)
+                acc *= base;
+            base *= base;
+            m >>= 1;
+        }
+        return 1.0f - acc;
+    };
+    // Power-domain poles have half the time constant: (1-fAtt) = (1-attCoef)^2 per sample, so over
+    // n samples the shaped approach uses exponent 2n on the shared Attack/Release coefficients.
+    const float attSeg = segCoef(attCoef_, 2 * n);
+    const float relSeg = segCoef(relCoef_, 2 * n);
     const uint32x4_t zeroMask = vdupq_n_u32(0u);
     const uint32x4_t lpfMask = vld1q_u32(kLpfMask);
     const bool hold = hold_;
@@ -150,6 +172,9 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
         // band (not per sample: a vrsqrte+Newton sqrt per sample-group measured +1,700 instructions
         // per call); the gain is linearly interpolated across the segment, which is also the
         // smoothing that keeps the threshold crossing click-free.
+        // Attack/Release shape the gain's approach to the segment target (rising: attack coefficient,
+        // falling: release), once per segment per band: per-sample compare/select in the loop above
+        // measured +5,500 instructions per call, so the shaping stays off the per-sample path.
         float32x4_t env = vld1q_f32(&bands_.env[b]);
         const float32x4_t gg = vld1q_f32(&fGain_[b]);
         const float32x4_t thr = vdupq_n_f32(gateThresh);
@@ -167,13 +192,16 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
         }
         // End-of-segment target gain (held env is untouched while held, so this freezes correctly).
         const float32x4_t target = vsqrtApprox(vmaxq_f32(vsubq_f32(env, thr), zero));
-        const float32x4_t step = vmulq_f32(vsubq_f32(target, gain), vdupq_n_f32(1.0f / static_cast<float>(n)));
+        const uint32x4_t rising = vcgtq_u32(vreinterpretq_u32_f32(target), vreinterpretq_u32_f32(gain));
+        const float32x4_t coef = vbslq_f32(rising, vdupq_n_f32(attSeg), vdupq_n_f32(relSeg));
+        const float32x4_t shaped = vmlaq_f32(gain, coef, vsubq_f32(target, gain));
+        const float32x4_t step = vmulq_f32(vsubq_f32(shaped, gain), vdupq_n_f32(1.0f / static_cast<float>(n)));
         for (uint32_t k = 0; k < n; ++k)
         {
             gain = vaddq_f32(gain, step);
             vst1q_f32(&envScratch_[k][b], vmulq_f32(gain, gg));
         }
-        vst1q_f32(&fGate_[b], target);
+        vst1q_f32(&fGate_[b], shaped);
     };
 
     auto runSynthesis = [&](auto lpfTag, uint32_t b)
@@ -258,12 +286,17 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
             p2 = 2.0f * v2 - p2;
             const float o1 = lpf ? v2 : v1;
             float glvl = fGate_[i]; // held gain (used when hold_ freezes the envelope)
+            float sm = bands_.sm[i]; // Retro's trim scratch is free in Future mode
             if (! hold)
             {
                 const float band = o1;
                 const float r2 = band * band;
-                env += smCoef_ * (r2 - env);
-                float excess = env - gateThresh;
+                const float fAtt = 1.0f - (1.0f - attCoef_) * (1.0f - attCoef_);
+                const float fRel = 1.0f - (1.0f - relCoef_) * (1.0f - relCoef_);
+                env += (r2 > env ? fAtt : fRel) * (r2 - env);
+                sm += sm2Coef_ * (env - sm);
+                bands_.sm[i] = sm;
+                float excess = sm - gateThresh;
                 if (excess < 0.0f)
                     excess = 0.0f;
                 const float target = std::sqrt(excess);

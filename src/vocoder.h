@@ -194,7 +194,7 @@ class Vocoder final : public PluginBase
     void renderSpanFuture(uint32_t from, uint32_t to, const float* inL, const float* inR, const float* auxL,
                           const float* auxR, float* outL, float* outR);
     void processSegment(const float* mod, const float* carrier, float* wet, uint32_t n);
-    void updateFutureBankCoefficients(float shift, float spread);
+    void updateFutureBankCoefficients(float shift, float spread, float sharp);
     void processSegmentFuture(const float* mod, const float* carrier, float* wet, uint32_t n);
     void addHissNoise(float* carBuf, uint32_t n);
     // Chord-note update (voices 2..5) at control rate, in its own function so its branches cannot bloat
@@ -326,6 +326,7 @@ class Vocoder final : public PluginBase
     alignas(16) float fGain_[kBands] {}; // Future synthesis gains (no polarity alternation, no tilt)
     alignas(16) float fGate_[kBands] {}; // Future per-band gate levels (thresholded envelopes)
     float futHighsGain_ = 1.0f; // Future DIRECT-highs level, updated once per segment from the band-power ratio
+    // Future attack/release reuse attCoef_/relCoef_ (power-domain poles are their squares; see future.cpp).
 };
 
 } // namespace syl

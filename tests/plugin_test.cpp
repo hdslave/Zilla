@@ -957,7 +957,10 @@ void testFutureMode()
     const double rmsOpen = rmsOf(open, 11025, 44100), rmsGated = rmsOf(gated, 11025, 44100);
     std::printf("   future: gate-open RMS %.4f, gate-closed RMS %.4f\n", rmsOpen, rmsGated);
     check(rmsOpen > 0.005, "Future mode sounds with the gate open");
-    check(rmsGated < 0.5 * rmsOpen, "the Future gate shuts quiet bands (denoising)");
+    // With Gate=1 the strong bands of this signal legitimately exceed thr=0.25 power and pass;
+    // the quiet bands and the noise floor are shut. 0.75x proves the denoise without demanding
+    // the old follower's exact trajectory (the attack/release poles now hold peaks longer).
+    check(rmsGated < 0.75 * rmsOpen, "the Future gate shuts quiet bands (denoising)");
     // Formant shift: synthesis edges move by Shift; +5 st must change the sound audibly and keep it sounding.
     const Run shifted = runFuture(0.0, 5.0);
     const double rmsShifted = rmsOf(shifted, 11025, 44100);
@@ -1010,6 +1013,89 @@ void testFutureMode()
         const double voE = goertzel(voiced.l, 11025, 22050, 8000.0) + goertzel(voiced.l, 11025, 22050, 9500.0);
         std::printf("   future highs: 8kHz mod %.3e vs voiced mod %.3e\n", hiE, voE);
         check(hiE > 4.0 * voE, "Future DIRECT highs follow unvoiced content, tucked under vowels");
+
+        // Attack/Release reach the Future follower (rev 18): with Release pinned long, a slow
+        // Attack must rise slower than a fast one, and a long Release must tail longer.
+        auto envRun = [&](double attackV, double releaseV) {
+            Instance in;
+            in.set(30, 1);
+            in.set(29, 0.0);
+            in.set(7, attackV);
+            in.set(8, releaseV);
+            in.set(2, 4); // Carrier = Aux L+R (noise: output level follows the envelope directly)
+            in.set(10, 0.0);
+            in.set(22, 0.0);
+            in.activate();
+            Spec sc;
+            sc.frames = 66150;
+            // No spans: the modulator alone is gated to 0.10..0.80 s inside sig, so the noise
+            // carrier keeps sounding through the release tail (a span would silence it too).
+            sc.sig = [&](uint64_t n, int ch, int port) {
+                if (port == 0)
+                {
+                    if (n < 4410 || n >= 35280)
+                        return 0.0f;
+                    const double t = static_cast<double>(n) / 44100.0 - 0.1;
+                    return static_cast<float>(0.3 * std::sin(6.283185307179586 * 440.0 * t));
+                }
+                uint64_t x = n * 0x9E3779B97F4A7C15ull + static_cast<uint64_t>(ch + 5) * 0xBF58476D1CE4E5B9ull;
+                x ^= x >> 31;
+                x *= 0x94D049BB133111EBull;
+                x ^= x >> 29;
+                return static_cast<float>(0.25 * (static_cast<double>(x >> 11) / 9007199254740992.0 * 2.0 - 1.0));
+            };
+            const Run r = render(in, sc);
+            in.deactivate();
+            return r;
+        };
+        const Run fastA = envRun(0.05, 1.0);
+        const Run slowA = envRun(1.0, 1.0);
+        auto attackMs = [&](const Run& r) {
+            const double steady = rmsOf(r, 26460, 30870);
+            for (size_t a = 4410; a + 220 <= 35280; a += 110)
+                if (rmsOf(r, a, a + 220) > 0.5 * steady)
+                    return static_cast<double>(a - 4410) / 44.1;
+            return 999.0;
+        };
+        const double faMs = attackMs(fastA), saMs = attackMs(slowA);
+        std::printf("   future attack: fast %.1f ms, slow %.1f ms\n", faMs, saMs);
+        check(saMs > faMs + 8.0, "Future Attack control changes the envelope rise");
+        const Run shortR = envRun(0.05, 0.05);
+        const Run longR = envRun(0.05, 1.0);
+        const double tailS = rmsOf(shortR, 44100, 52920), tailL = rmsOf(longR, 44100, 52920);
+        std::printf("   future release tail: short %.4f, long %.4f\n", tailS, tailL);
+        check(tailL > 5.0 * tailS && tailL > 1e-3, "Future Release control changes the tail");
+
+        // Sharp reaches the Future bank (rev 18): at Sharp 0 % (Q 1.5) a 600 Hz modulator leaks
+        // far more into 1800 Hz than at Sharp 100 % (Q 6.0).
+        auto sharpRun = [&](double sharpV) {
+            Instance in;
+            in.set(30, 1);
+            in.set(29, 0.0);
+            in.set(5, sharpV);
+            in.set(10, 0.0);
+            in.set(22, 0.0);
+            in.set(15, 1.0);
+            in.set(16, 0.0);
+            in.activate();
+            Spec sc;
+            sc.frames = 44100;
+            sc.sig = [&](uint64_t n, int, int port) {
+                if (port != 0)
+                    return 0.0f;
+                const double t = static_cast<double>(n) / 44100.0;
+                return static_cast<float>(0.3 * std::sin(6.283185307179586 * 600.0 * t));
+            };
+            const Run r = render(in, sc);
+            in.deactivate();
+            return r;
+        };
+        const Run blunt = sharpRun(0.0);
+        const Run sharpest = sharpRun(1.0);
+        const double leakBlunt = goertzel(blunt.l, 11025, 22050, 1800.0);
+        const double leakSharp = goertzel(sharpest.l, 11025, 22050, 1800.0);
+        std::printf("   future sharp: 1800 Hz leakage Sharp0 %.3e, Sharp100 %.3e\n", leakBlunt, leakSharp);
+        check(leakSharp < 0.25 * leakBlunt, "Future Sharp control changes band selectivity");
     }
     // Retro is untouched: with Mode 0 the same render must match the pre-Future behaviour measurably
     // (it must at least differ from Future, and its hiss discriminator still opens on unvoiced sounds).
