@@ -601,11 +601,14 @@ std::vector<float> makeChant(size_t frames)
         {530, 1840, 2480, 3500}  // tic
     };
     // Syllable timings: [start, end) seconds; gaps are breaths (silence) so the gate can close between words.
+    // Timings measured from the reference recording's opening phrase (envelope-dip segmentation,
+    // phrase-relative; first line then the reversed line, matching the record's ~0.21 s + 2.90 s
+    // phrase starts and its fast, tightly-packed syllable rhythm - no long breath gaps).
     static const double T[18][2] = {
-        {0.05, 0.38}, {0.40, 0.72}, {0.74, 1.12}, {1.14, 1.62}, {1.64, 2.18},
-        {2.45, 2.85}, {2.87, 3.12}, {3.14, 3.52}, {3.54, 3.95},
-        {4.35, 4.75}, {4.77, 5.02}, {5.04, 5.42}, {5.44, 5.85},
-        {6.15, 6.48}, {6.50, 6.82}, {6.84, 7.22}, {7.24, 7.72}, {7.74, 8.45}
+        {0.00, 0.17}, {0.17, 0.25}, {0.25, 0.44}, {0.44, 0.83}, {0.83, 1.03},
+        {1.08, 1.59}, {1.59, 1.91}, {1.91, 2.20}, {2.27, 2.53},
+        {2.53, 2.70}, {2.70, 3.29}, {3.29, 3.47}, {3.53, 3.82},
+        {3.82, 4.23}, {4.23, 4.45}, {4.45, 4.72}, {4.72, 5.14}, {5.14, 5.62}
     };
     static const bool sib[18] = {false, false, false, false, true, false, false, false, false,
                                  false, false, false, false, false, false, false, false, true};
@@ -618,6 +621,8 @@ std::vector<float> makeChant(size_t frames)
     double st1[4] = {0, 0, 0, 0}, st2[4] = {0, 0, 0, 0};
     const double gains[4] = {1.0, 0.85, 0.7, 0.45};
     double phase = 0.0;
+    double prevNz_ = 0.0;
+    double prevSrc_ = 0.0;
     const double pi = 3.141592653589793;
     int cur = -1;
     for (size_t i = 0; i < frames; ++i)
@@ -656,15 +661,21 @@ std::vector<float> makeChant(size_t frames)
             const double u = (phase - 1.0) / dt;
             blep = u * u + u + u + 1.0;
         }
+        // Brighter excitation than makeTalk's saw (measured: the reference voice is a shouted,
+        // close-mic delivery whose modulator carries strong 1.2-4 kHz energy): mix the saw with
+        // its own sharpened edge (phase-derivative pulse) so harmonics stay strong to ~5 kHz.
         const double src = (2.0 * phase - 1.0) - blep;
+        const double edge = (src - prevSrc_) * 44100.0 / (2.0 * pi * 118.0);
+        prevSrc_ = src;
+        const double exc = src * 0.55 + edge * 0.45;
         for (int k = 0; k < 4; ++k)
             f1[k] += (V[idx][k] - f1[k]) * 0.01; // fast tract moves: consonant-to-vowel snap
         double y = 0;
         for (int k = 0; k < 4; ++k)
         {
             const double g = 2.0 * pi * f1[k] / 44100.0;
-            const double r = 0.985;
-            const double yk = (1.0 - r) * src + 2.0 * r * std::cos(g) * st1[k] - r * r * st2[k];
+            const double r = 0.94; // broader formants than makeTalk (0.985): shouted vowel, not sung
+            const double yk = (1.0 - r) * exc + 2.0 * r * std::cos(g) * st1[k] - r * r * st2[k];
             st2[k] = st1[k];
             st1[k] = yk;
             y += yk * gains[k];
@@ -675,7 +686,12 @@ std::vector<float> makeChant(size_t frames)
         x ^= x >> 32;
         const double nz = static_cast<double>(x >> 11) / 9007199254740992.0 * 2.0 - 1.0;
         const double duck = (sib[idx] && sp > 0.55) ? 0.25 : 1.0;
-        double v = 1.1 * y * env * duck + 0.05 * src * env * duck + nz * env * 0.06;
+        // Shouted close-mic character (measured from the reference): strong aspiration under every
+        // voiced syllable and a differenced-noise HF layer, so the analyser's top bands open on
+        // vowels too, not only on the sibilant tails.
+        const double hfNz = nz - prevNz_;
+        prevNz_ = nz;
+        double v = 1.1 * y * env * duck + 0.05 * src * env * duck + nz * env * 0.30 + hfNz * env * 0.55;
         if (sib[idx])
             v += nz * std::sin(pi * std::min(1.0, sp * 1.15)) * 0.5 * sAmp[idx];
         if (plosive[idx] && sp < 0.03)
@@ -2160,9 +2176,18 @@ void testLevels()
         Instance in;
         in.preset("classic-16");
         in.set(30, 0); // Mode = Retro (the locked sound)
-        in.set(13, 36); // carrier Note = C2 (low, steady, like the VF-11 internal VCO at rest)
-        in.set(15, 0.86);
-        in.set(16, 0.18);
+        in.set(13, 47); // carrier Note = B2; Fine below trims it to the measured 125.9 Hz
+        in.set(14, 20); // Fine = +20 cents (B2 +20c = 125.9 Hz, the reference carrier)
+        in.set(15, 0.98); // Cutoff wide open: the reference carrier is bright, not dark
+        in.set(16, 0.45); // Resonance up: ringing ladder like the hardware VCO through its filter
+        in.set(20, 0.80); // Tone bright: +3.6 dB highs / -3.6 dB lows tilt
+        in.set(10, 0.85); // Sibilance max-ish: DIRECT highs carry the reference's forward consonants
+        in.set(11, 0.60); // Sib freq ~5.9 kHz: DIRECT hiss fills 6-12 kHz like the reference
+        in.set(5, 0.62);  // Sharp up: tighter bands, more formant ring
+        in.set(22, 0.0);  // Tolerance 0: no scatter, cleanest band image
+        in.set(19, 0.15); // Drive 0.15: ladder edge adds upper harmonics, thins the fundamental-heavy low band
+        in.set(3, 6);     // Shift +6 st: formant pattern lifted to the reference's bright placement (measured sweep winner)
+        in.set(4, 0.95);  // Spread wide: top bands up relative to the lows
         in.activate();
         Spec sc;
         sc.frames = chantFrames;
