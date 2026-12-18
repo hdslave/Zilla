@@ -23,11 +23,12 @@ sp16plugins_add_plugin(Syllable
   src/canvas.cpp
   src/vocoder.cpp
   src/future.cpp
+  src/robo.cpp
   src/vocoder_screen.cpp
   src/presets.cpp)
 
 # The DSP must not contract multiplies into fused adds: that would move the last bit between builds and tools.
-set_source_files_properties(src/vocoder.cpp src/future.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+set_source_files_properties(src/vocoder.cpp src/future.cpp src/robo.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(Syllable PRIVATE -Wall -Wextra -Wno-unused-parameter)

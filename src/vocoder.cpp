@@ -152,7 +152,7 @@ bool voiceNoteFromText(const char* t, double* out)
     return true;
 }
 
-const char* const kModeNames[] = {"Retro", "Future", "VF11"};
+const char* const kModeNames[] = {"Retro", "Future", "VF11", "Robo"};
 void modeText(double v, char* out, uint32_t size)
 {
     choiceText(kModeNames, v, out, size);
@@ -160,6 +160,16 @@ void modeText(double v, char* out, uint32_t size)
 bool modeFromText(const char* t, double* out)
 {
     return choiceFromText(kModeNames, t, out);
+}
+
+const char* const kRoboStyleNames[] = {"Boss", "Lexicon"};
+void roboStyleText(double v, char* out, uint32_t size)
+{
+    choiceText(kRoboStyleNames, v, out, size);
+}
+bool roboStyleFromText(const char* t, double* out)
+{
+    return choiceFromText(kRoboStyleNames, t, out);
 }
 
 void balanceText(double v, char* out, uint32_t size)
@@ -225,7 +235,8 @@ const ParamInfo kVocoderParams[kParamCount] = {
     {kNote4, "Note 4", 0, 84, 0, kAuto | CLAP_PARAM_IS_STEPPED, voiceNoteText, voiceNoteFromText},
     {kNote5, "Note 5", 0, 84, 0, kAuto | CLAP_PARAM_IS_STEPPED, voiceNoteText, voiceNoteFromText},
     {kGate, "Gate", 0, 1, 0.18, kAuto, units::percentText, units::percentFromText},
-    {kMode, "Mode", 0, 2, 0, kChoice, modeText, modeFromText},
+    {kMode, "Mode", 0, 3, 0, kChoice, modeText, modeFromText},
+    {kRoboStyle, "Robo", 0, 1, 0, kChoice, roboStyleText, roboStyleFromText},
 };
 
 const RemotePage kVocoderPages[] = {
@@ -234,7 +245,7 @@ const RemotePage kVocoderPages[] = {
     {"Voice", {kWave, kNote, kFine, kCutoff, kResonance, kGlide, kNone, kNone}},
     {"Output", {kLevel, kDrive, kTone, kGain, kTolerance, kBalance, kNone, kNone}},
     {"Chord", {kNote2, kNote3, kNote4, kNote5, kNone, kNone, kNone, kNone}},
-    {"Engine", {kMode, kGate, kNone, kNone, kNone, kNone, kNone, kNone}},
+    {"Engine", {kMode, kGate, kRoboStyle, kNone, kNone, kNone, kNone, kNone}},
 };
 
 const char* const kVocoderFeatures[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_STEREO,
@@ -276,9 +287,19 @@ static_assert(Vocoder::kBands == 16, "the scatter tables list sixteen bands");
 // low-pass filter, and each of the other fifteen is two cascaded 2-pole band-passes with a high stage Q (about
 // 7.8), stagger-tuned about the band centre so the pair covers the 1/3-octave band with steeper skirts than two
 // identical stages. The synthesizer filters correspond exactly to the analyzer filters (same shape and Q).
+// Rev 24 folds the MAM VF-11 family's tonal balance into this Moog bank (the hardware pairing the user
+// asked for): the VF-11's crossover analysis is darker and warmer than the Moog's flat 1/3-octave ladder,
+// so Retro now carries the same per-band trims the VF11 mode measured against the hardware family
+// (strong lows, a gentle mid scoop, a rolled-off top; see kRetroTrim). The Future/Radias bank keeps its
+// flat digital balance.
 constexpr float kMakeup = 17.0f;    // overall wet-path gain (set against the test signal, see README)
 constexpr float kBankTilt = -0.05f; // per-octave band trim above 159 Hz (negative: high bands trimmed)
 constexpr float kBand0Trim = 0.40f;  // the 50..159 Hz low-pass channel trim (set for a warm, even sum)
+// Retro per-band trims (rev 24): the MAM-family balance mapped onto the 16 Moog lanes. One trim per lane,
+// the same values the VF11 mode's hardware pass settled on; the coherent sweep test tolerates the
+// resulting gentle shape (the bank is no longer flat by design - it is warm).
+constexpr float kRetroTrim[Vocoder::kBands] = {1.00f, 0.88f, 1.00f, 0.88f, 1.00f, 1.00f, 0.88f, 1.00f,
+                                               0.88f, 1.00f, 1.00f, 0.88f, 1.00f, 0.92f, 0.88f, 0.72f};
 constexpr float kMoogStageQ = 7.8f; // Bode/Moog 2-pole stage Q (from the Bode 7702 schematic)
 // Two stages at Q 7.8, centres fc/sqrt(d) and fc*sqrt(d), have their -3 dB points on a 1/3-octave band's edges
 // when d = 1.180814 (solved numerically against the exact TPT state-variable response).
@@ -359,6 +380,7 @@ bool Vocoder::onActivate(double sampleRate)
     for (Ramp* r : {&pitch2T_, &pitch3T_, &pitch4T_, &pitch5T_})
         r->setLength(rampTicks);
     gateT_.setLength(rampTicks);
+    roboPitchScaleT_.setLength(rampTicks);
     modRoute_.fade.setLength(rampSamples);
     carRoute_.fade.setLength(rampSamples);
     // The post-follower smoothing pole trims the rectifier's pitch-rate ripple (a fixed 2 ms, short enough to keep
@@ -480,6 +502,16 @@ void Vocoder::clearFilters()
     vf11NoiseState_ = 0x2545F491u;
     vf11Unvoiced_ = 0.0f;
     pinkB0_ = pinkB1_ = pinkB2_ = 0.0f;
+    roboPhase_ = 0.0f;
+    roboEnv_ = 0.0f;
+    roboExc_ = 0.0f;
+    roboNoiseState_ = 0x9E3779B9u;
+    roboCombLp_ = 0.0f;
+    roboLastPitch_ = 1e9f;
+    for (uint32_t i = 0; i < kRoboFormants; ++i)
+        rbS1_[i] = rbS2_[i] = rbGain_[i] = 0.0f;
+    for (float& h : roboHist_)
+        h = 0.0f;
 }
 
 void Vocoder::onReset()
@@ -509,6 +541,8 @@ void Vocoder::onReset()
     hissMode_ = static_cast<int>(valueOf(kHissMode) + 0.5f);
     engineMode_ = static_cast<int>(valueOf(kMode) + 0.5f);
     gateT_.snap(valueOf(kGate));
+    roboStyle_ = static_cast<int>(valueOf(kRoboStyle) + 0.5f);
+    roboPitchScaleT_.snap(1.0f);
 
     const float glide = static_cast<float>(units::glideSeconds(valueOf(kGlide)));
     const auto pitchTicks = std::max<uint32_t>(1, static_cast<uint32_t>(glide * sampleRate_ / kControlFrames + 0.5));
@@ -593,6 +627,16 @@ void Vocoder::onParamChanged(uint32_t index, double value)
     case kMode:
         engineMode_ = static_cast<int>(value + 0.5);
         futureBankDirty_ = true;
+        break;
+    case kRoboStyle:
+        roboStyle_ = static_cast<int>(value + 0.5);
+        // Style switch: restart the comb/excitation so the other engine starts clean (no click
+        // beyond the existing output ramps; the history buffer is zeroed like a power-on).
+        roboPhase_ = 0.0f;
+        roboCombLp_ = 0.0f;
+        roboExc_ = 0.0f;
+        for (float& h : roboHist_)
+            h = 0.0f;
         break;
     default: break;
     }
@@ -706,7 +750,7 @@ void Vocoder::updateBankCoefficients(float shift, float spread, float sharp, flo
         // shared crossover, so flipping every other one puts them in phase and removes the comb notch.
         const float polarity = (i & 1u) ? -1.0f : 1.0f;
         const float tilt = std::exp2(kBankTilt * baseOct);
-        bands_.gain[i] = polarity * kMakeup * tilt * std::exp2(kScatterGain[i] * scatterGain) * kv4;
+        bands_.gain[i] = polarity * kMakeup * tilt * kRetroTrim[i] * std::exp2(kScatterGain[i] * scatterGain) * kv4;
     }
 }
 void Vocoder::updateVoiceTuning(float cutoff, float resonance)
@@ -1895,7 +1939,14 @@ clap_process_status Vocoder::onProcess(const clap_process_t* p)
         return CLAP_PROCESS_SLEEP;
     }
 
-    if (engineMode_ != 0)
+    if (engineMode_ == 3)
+    {
+        slices(
+            p,
+            [&](uint32_t from, uint32_t to) { renderSpanRobo(from, to, inL, inR, auxL, auxR, outL, outR); },
+            [&](const clap_event_header_t* e) { paramEvent(e); });
+    }
+    else if (engineMode_ != 0)
     {
         slices(
             p,

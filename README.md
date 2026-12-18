@@ -25,7 +25,8 @@ The **modulator** (usually a voice) opens the bands; the **carrier** (usually a 
 bands and shaped by them. Both are routable:
 
 - **Modulator**: the main input's left, right or mono sum, or the optional aux input's left, right or mono sum.
-- **Mode**: `Retro` (the Bode/Moog analog simulation described below) or `Future`, a digital Radias/Vocodex-style
+- **Mode**: `Retro` (the Bode/Moog analog simulation described below, voiced with the MAM family's warm
+  per-band balance - see below) or `Future`, a digital Radias/Vocodex-style
   engine: single-stage constant-Q 3.0 band-passes (neighbours reject by ~14 dB, so formants stay distinct),
   power-domain followers with subtractive denoising - gain = sqrt(max(power - Gate threshold, 0)), proportional
   to each band's own level and never clamped to unity, so loud and quiet passages keep their dynamics - DIRECT
@@ -41,6 +42,15 @@ bands and shaped by them. Both are routable:
   setting), per-band VUD white-noise substitution at the top synthesis VCAs on unvoiced sounds, and a gentle
   tick-rate analysis compressor. The `vf11-11` preset sets the dark raw-saw carrier (B2, low cutoff) the
   hardware's internal VCO is used with.
+- **Robo**: a fourth `Mode` choice that is not a filter-bank vocoder at all, but a pitch/formant processor
+  (after the Boss VT-1 Voice Transformer; no VT‑2 was ever released - the line jumps VT‑1 to VT‑3/VT‑4).
+  The `Robo` switch on the Engine page picks the style: `Boss` fixes the output pitch from `Note`/`Fine`/
+  `Glide` whatever the input sings (the VT‑1 Robot button), while `Shift` moves four formant resonators
+  (730/1090/2440/3400 Hz at Shift 0) and the modulator's band envelopes open and close them, so the voice
+  character follows the words while the pitch never moves; unvoiced sounds fade the excitation to noise.
+  `Lexicon` is the Planet Rock voice: Arthur Baker's tight Lexicon PCM 41 feedback-comb vocal, no carrier
+  and no bank - a ~4-22 ms fed-back delay (set by Sib freq) with darkening repeats, mixed under the dry
+  voice. Presets: `Boss Robot`, `Planet Rock`.
 - **Carrier**: the built-in five-voice synth (Note plus Note 2–5, up to five oscillators summed into one
   four-pole Moog-style ladder low-pass with a touch of input-stage saturation, analog pitch drift and two
   brightness shelves; with only Note set it is exactly the old monophonic voice), or any of the same
@@ -325,8 +335,8 @@ multiply-add (VFPv4 is not legal). A 64-frame callback at 44.1 kHz is 1.45 ms.
   `CLAP_PROCESS_SLEEP`; the built-in oscillator phase is frozen with the rest, so a wake is bit-identical to a host
   that kept calling process (checked against the conformance kit's sleep modes).
 - **Measured**: with the default `Classic 16` patch and the conformance kit's test signal, after warm-up, a 64-frame
-  `process` call costs **59,176.7 guest instructions average, 59,185 max** in Retro mode (GCC 11.4, `qemu-arm -cpu cortex-a9`,
-  AArch32 NEON path; Future mode 61,320.0, VF11 mode 64,708.0 (rev 23 hardware-family pass; rev 22 was 61,026.7 / 63,106.7, Retro unchanged at 59,176.7); 58,998.7 in revision 15, 58,289.7 in revision 13, 58,019.7 in revision 12, 57,575.7 in revisions 10 and 11, 57,110.7 in revision 9, 59,407.8 in revision 8, 59,600.6 in revision 7, 61,041.3 in
+  `process` call costs **59,198.7 guest instructions average, 59,207 max** in Retro mode (GCC 11.4, `qemu-arm -cpu cortex-a9`,
+  AArch32 NEON path; Future mode 61,342.0, VF11 mode 64,730.0, Robo mode 74,657.7 (Boss) / 67,873.0 (Lexicon) in rev 24; rev 23 was 59,176.7 / 61,320.0 / 64,708.0 - the rev 24 Retro trims and the new Robo translation unit cost ~0.04 % through codegen drift, and Robo pays for the Retro analysis bank it shares plus its own core); 58,998.7 in revision 15, 58,289.7 in revision 13, 58,019.7 in revision 12, 57,575.7 in revisions 10 and 11, 57,110.7 in revision 9, 59,407.8 in revision 8, 59,600.6 in revision 7, 61,041.3 in
   revision 6, 61,272.5 in revision 5, 64,432.8 in revision 4, 47,291.5 with the 4-pole bank before the 2× voice
   and high-passes, 34,221 with the earlier 2-pole banks). The switched DIRECT gate, Hiss-mode synthesized hiss
   and VCA-input Balance add about 0.8 % over revision 9; the wet output-stage saturation adds about 1.3 % over
@@ -365,13 +375,13 @@ the same toolchain file and run it with `--unit` (as the sp16plugins guide descr
 
 ### What was run, and the results
 
-On this Mac (2026-12-18, revision 23), with `sp16plugins` at `7e9603d` and `sp16plugins-check 0.2.0`:
+On this Mac (2026-12-18, revision 24), with `sp16plugins` at `7e9603d` and `sp16plugins-check 0.2.0`:
 
 - Desktop build (Apple clang, arm64): `sp16plugins-check -j 3 build/Syllable.clap` —
   **25 passed, 0 failed, 0 warnings, 1 skipped** (the skipped group is `notes`, which applies to instruments;
   a vocoder effect has no note port). Block sizes 1, 37, random and 1..64 against 64 are **bit-identical**. The
   kit's sleep modes (SLEEP, CONTINUE_IF_NOT_QUIET, TAIL, CONTINUE) wake with **bit-identical** output. Both screen
-  versions pass, state round-trips bit-identically (363 bytes, 30 parameters), and all ten presets load.
+  versions pass, state round-trips bit-identically (375 bytes, 31 parameters; old 363-byte states still load - the new Robo-style parameter takes its default), and all thirteen presets load.
 - Unit build (GCC 11.4, arm-linux-gnueabi, softfp): `--elf-only` — **9 passed, 0 failed, 0 warnings**: 32-bit ARM
   ELF, EABI 5, softfp, ARMv7-A/VFPv3/NEON attributes, glibc symbol versions ≤ 2.13 (newest needed: `GLIBC_2.4`),
   only `clap_entry` exported, only `libc`, `libm` and `ld-linux.so.3` needed.
@@ -380,7 +390,7 @@ On this Mac (2026-12-18, revision 23), with `sp16plugins` at `7e9603d` and `sp16
 - `syllable-plugin-test` (this repo's test host) passes on the desktop and, cross-built, under `qemu-arm` (ALL OK,
   40 s): metadata and parameter text (including `NN% Buzz` / `Balanced` / `NN% Hiss`), state and presets,
   block-size invariance, all six modulator and seven carrier routings differing pairwise, aux input driving the
-  vocoder, note tracking (C3 vs D#3 on 130.8/155.6 Hz: 0.0000/0.0000 and 0.0001/0.0000), five-voice chord (weakest chord tone 1.154e-6 vs monophonic E4 1.786e-9; RMS mono 0.0767, chord 0.0646), Future mode (gate-open RMS 0.3221 vs gate-closed 0.0993; band separation 70,886x; dynamics: -20 dB input -> 0.21x output; highs follow unvoiced content; Attack fast/slow 2.5/15.0 ms; Release tail short 0.0000 vs long 0.1063; Sharp leakage 8.4x lower at 100 %), VF11 mode (voiced RMS 0.3753 vs Future 0.3608; VUD noise power 37x Future on an 8 kHz modulator; 1-frame and random blocks bit-identical; preset vf11-11 rms 0.124 peak 0.847), Attack (half-rise 15.0 ms
+  vocoder, note tracking (C3 vs D#3 on 130.8/155.6 Hz: 0.0000/0.0000 and 0.0001/0.0000), five-voice chord (weakest chord tone 1.154e-6 vs monophonic E4 1.786e-9; RMS mono 0.0767, chord 0.0646), Future mode (gate-open RMS 0.3221 vs gate-closed 0.0993; band separation 70,886x; dynamics: -20 dB input -> 0.21x output; highs follow unvoiced content; Attack fast/slow 2.5/15.0 ms; Release tail short 0.0000 vs long 0.1063; Sharp leakage 8.4x lower at 100 %), VF11 mode (voiced RMS 0.3753 vs Future 0.3608; VUD noise power 37x Future on an 8 kHz modulator; 1-frame and random blocks bit-identical; preset vf11-11 rms 0.124 peak 0.847), Robo mode (Boss: normalised autocorrelation at the 110 Hz robot period 1.000 for both 220 Hz and 330 Hz inputs, vs -0.167 at the 220 Hz input period - the pitch is fixed by Note; Lexicon: RMS 0.418 with the dry pitch intact; 1-frame blocks bit-identical in both styles), Attack (half-rise 15.0 ms
   fast vs 42.4 ms slow), Release tails (1.0–1.2 s: short 0.0000, long 0.1138), Hold sustaining (0.1539), sleep/wake,
   screen dirty rectangles and both screen versions, formant tracking with 600/1800 Hz tones (600 Hz modulator:
   600 Hz 2.70e-5 vs 1800 Hz 1.64e-9; 1800 Hz modulator: 1800 Hz 1.01e-5 vs 600 Hz 3.36e-9), coherent bank sweep

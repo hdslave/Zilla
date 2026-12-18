@@ -52,9 +52,10 @@ enum VocoderParam : clap_id
     kNote4,
     kNote5,
     kGate,
-    kMode
+    kMode,
+    kRoboStyle
 };
-constexpr uint32_t kParamCount = 30;
+constexpr uint32_t kParamCount = 31;
 inline uint32_t paramIndex(VocoderParam id)
 {
     return id - 1;
@@ -194,6 +195,10 @@ class Vocoder final : public PluginBase
     // Future-mode span renderer (its own compiled body for the same reason as renderSpanPoly).
     void renderSpanFuture(uint32_t from, uint32_t to, const float* inL, const float* inR, const float* auxL,
                           const float* auxR, float* outL, float* outR);
+    // Robo mode span renderer (robo.cpp; its own translation unit so its code cannot perturb the
+    // Retro/Future bodies, same discipline as future.cpp).
+    void renderSpanRobo(uint32_t from, uint32_t to, const float* inL, const float* inR, const float* auxL,
+                        const float* auxR, float* outL, float* outR);
     void processSegment(const float* mod, const float* carrier, float* wet, uint32_t n);
     void updateFutureBankCoefficients(float shift, float spread, float sharp);
     // Per-tick Future/VF11 envelope targets (called from renderSpanFuture at tick boundaries only,
@@ -340,6 +345,28 @@ class Vocoder final : public PluginBase
     uint32_t vf11NoiseState_ = 0x2545F491u;
     float vf11Unvoiced_ = 0.0f;
     // Future attack/release reuse attCoef_/relCoef_ (power-domain poles are their squares; see future.cpp).
+    // --- Robo mode (mode 3, robo.cpp), kept at the object's end like the Future state above. ---
+    int roboStyle_ = 0;          // 0 Boss (VT-1: fixed pitch + free formant), 1 Lexicon (PCM 41: tight
+                                 // feedback comb + mild pitch offset; the Planet Rock voice)
+    Ramp roboPitchScaleT_;       // control-rate pitch multiplier (robot pitch from Note/Fine/Glide, else 1)
+    float roboPhase_ = 0.0f;     // excitation oscillator phase (Boss); also the comb's write phase (Lexicon)
+    float roboFiltX_[12] = {};   // tone/pink filter state kept by the shared span fill (not used by robo.cpp)
+    float roboEnv_ = 0.0f;       // control-rate modulator level (gate + sleep), smoothed per tick
+    float roboExc_ = 0.0f;       // low-passed white noise for unvoiced Boss segments
+    float roboUnvoiced_ = 0.0f;  // per-tick unvoiced amount (upper-band share), set once per tick
+    uint32_t roboNoiseState_ = 0x9E3779B9u;
+    // Boss formant bank: four resonant 2-pole band-passes (TPT state-variable form) whose gains come
+    // from the 16-band envelope scratch (groups of bands). One shared bank, not per-band.
+    static constexpr uint32_t kRoboFormants = 4;
+    float rbA1_[kRoboFormants] = {}, rbA2_[kRoboFormants] = {}, rbA3_[kRoboFormants] = {};
+    float rbS1_[kRoboFormants] = {}, rbS2_[kRoboFormants] = {};
+    float rbGain_[kRoboFormants] = {}; // per-tick formant gains (from bands_.sm2 groups)
+    alignas(16) float roboHist_[2048] = {}; // Lexicon comb delay history (46 ms at 44.1 kHz); Boss wets
+                                           // the same buffer with silence (idle path friendly).
+    float roboCombA1_ = 0.0f, roboCombA2_ = 0.0f, roboCombA3_ = 0.0f; // comb low-pass coefficients
+    // Lexicon comb state (one-pole low-pass in the feedback loop, like the PCM 41's darkening repeats).
+    float roboCombLp_ = 0.0f, roboCombCoef_ = 0.35f;
+    float roboLastPitch_ = 1e9f; // Robo pitch cache (rebuild guard)
 };
 
 } // namespace syl

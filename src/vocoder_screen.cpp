@@ -174,7 +174,7 @@ void VocoderScreen::draw(Canvas& c, Panel panel, const View& v)
 {
     const Rect r = rect_[panel];
     const int ts = c.width() >= 620 ? kText : 1;
-    char a[40], b[40], line[96];
+    char a[40], b[40], line[96], line2[48];
     c.fill(r, kPanel);
     switch (panel)
     {
@@ -230,7 +230,12 @@ void VocoderScreen::draw(Canvas& c, Panel panel, const View& v)
         std::snprintf(line, sizeof line, "MIX %d%% HOLD %s TOL %d%%", percentInt(v.v[paramIndex(kMix)]), b,
                       percentInt(v.v[paramIndex(kTolerance)]));
         c.text(r.x + 10, r.y + 8 + 7 * ts + 6, line, ts, kDim);
-        c.text(r.x + 10, r.y + 8 + 2 * (7 * ts + 6), "KNOB SHIFT - PUSH HOLD", ts, kDim);
+        paramText(v_, paramIndex(kMode), a, sizeof a);
+        paramText(v_, paramIndex(kRoboStyle), b, sizeof b);
+        const bool robo = v.v[paramIndex(kMode)] > 2.5;
+        std::snprintf(line2, sizeof line2, robo ? "MODE ROBO - %s" : "MODE %s", robo ? b : a);
+        c.text(r.x + 10, r.y + 8 + 2 * (7 * ts + 6), line2, ts, kDim);
+        c.text(r.x + 10, r.y + 8 + 3 * (7 * ts + 6), "KNOB SHIFT - PUSH HOLD", ts, kDim);
         break;
     }
     default: break;

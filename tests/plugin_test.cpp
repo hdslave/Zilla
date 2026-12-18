@@ -772,12 +772,12 @@ void testMeta()
 {
     std::printf("-- metadata, parameters, state, presets\n");
     Instance in;
-    check(in.count() == 30, "30 parameters");
+    check(in.count() == 31, "31 parameters");
     for (uint32_t i = 0; i < in.count(); ++i)
     {
         clap_param_info_t info{};
         check(in.params->get_info(in.p, i, &info), "param info");
-        check(info.id == i + 1, "parameter ids are 1..30 in order");
+        check(info.id == i + 1, "parameter ids are 1..31 in order");
         check(info.max_value > info.min_value, "ranges");
         char text[64];
         check(in.params->value_to_text(in.p, info.id, info.default_value, text, sizeof text), "value text");
@@ -796,7 +796,7 @@ void testMeta()
     check(in.pages->get(in.p, 1, &page) && page.param_ids[0] == 7 && page.param_ids[5] == 23, "Response page");
     check(in.pages->get(in.p, 3, &page) && page.param_ids[0] == 18 && page.param_ids[4] == 22 && page.param_ids[5] == 24, "Output page");
     check(in.pages->get(in.p, 4, &page) && page.param_ids[0] == 25 && page.param_ids[3] == 28 && page.param_ids[4] == CLAP_INVALID_ID, "Chord page");
-    check(in.pages->get(in.p, 5, &page) && page.param_ids[0] == 30 && page.param_ids[1] == 29 && page.param_ids[2] == CLAP_INVALID_ID, "Future page");
+    check(in.pages->get(in.p, 5, &page) && page.param_ids[0] == 30 && page.param_ids[1] == 29 && page.param_ids[2] == 31 && page.param_ids[3] == CLAP_INVALID_ID, "Engine page");
 
     // Text round trips on the choice, note and time parameters.
     struct Case
@@ -804,7 +804,7 @@ void testMeta()
         clap_id id;
         double v;
     };
-    for (const Case& c : {Case{1, 3}, Case{2, 6}, Case{9, 1}, Case{12, 2}, Case{13, 69}, Case{7, 0.7}, Case{15, 0.3}, Case{23, 2}, Case{24, -0.6}, Case{24, 0.6}, Case{25, 0}, Case{25, 45}, Case{28, 60}, Case{29, 0.5}, Case{30, 1}, Case{30, 0}})
+    for (const Case& c : {Case{1, 3}, Case{2, 6}, Case{9, 1}, Case{12, 2}, Case{13, 69}, Case{7, 0.7}, Case{15, 0.3}, Case{23, 2}, Case{24, -0.6}, Case{24, 0.6}, Case{25, 0}, Case{25, 45}, Case{28, 60}, Case{29, 0.5}, Case{30, 1}, Case{30, 0}, Case{30, 3}, Case{31, 1}, Case{31, 0}})
     {
         char text[64];
         double back = -1;
@@ -818,7 +818,7 @@ void testMeta()
     in.set(4, 0.5);
     in.set(9, 1.0);
     auto bytes = in.saveState();
-    check(bytes.size() == 363, "state size");
+    check(bytes.size() == 375, "state size");
     Instance b;
     b.loadState(bytes);
     check(b.saveState() == bytes, "state bytes stable");
@@ -835,7 +835,8 @@ void testMeta()
 
     // Presets: all eight load, an unknown key is refused.
     for (const char* key : {"classic-16", "shortwave-77", "deep-oracle", "whisper-line", "tape-choir", "arcade-robot",
-                            "track-carrier", "send-split", "chorale-5", "future-16", "vf11-11"})
+                            "track-carrier", "send-split", "chorale-5", "future-16", "vf11-11", "boss-robot",
+                            "planet-rock"})
         check(in.preset(key), key);
     check(! in.preset("no-such-preset"), "unknown preset refused");
     check(in.preset("classic-16") && std::fabs(in.value(3) - 0.0) < 1e-9, "preset resets Shift");
@@ -1358,6 +1359,101 @@ void testFutureMode()
             const Run c = renderBlocks({13, 64, 7, 41, 1, 29, 64, 3});
             check(maxDiff(a, b) == 0.0, "VF11 1-frame blocks bit-identical");
             check(maxDiff(a, c) == 0.0, "VF11 random blocks bit-identical");
+        }
+    }
+
+    // Robo mode (rev 24): pitch/formant engine, Boss and Lexicon styles.
+    {
+        auto renderRobo = [&](int style, double note, const std::function<float(uint64_t, int, int)>& sig) {
+            Instance in;
+            in.set(30, 3);
+            in.set(31, style);
+            in.set(13, note);
+            in.set(10, 0.25);
+            in.set(22, 0.0);
+            in.activate();
+            Spec sc;
+            sc.frames = 44100;
+            sc.sig = sig;
+            const Run r = render(in, sc);
+            in.deactivate();
+            return r;
+        };
+        auto toneSig = [](double freq) {
+            return [=](uint64_t n, int, int port) {
+                if (port != 0)
+                    return 0.0f;
+                const double t = static_cast<double>(n) / 44100.0;
+                return static_cast<float>(0.3 * std::sin(6.283185307179586 * freq * t));
+            };
+        };
+        // Boss style: the output pitch is fixed by Note, whatever the input sings.
+        const Run bossA = renderRobo(0, 45.0, toneSig(220.0));
+        const Run bossB = renderRobo(0, 45.0, toneSig(330.0));
+        // Boss style: the output pitch is fixed by Note, whatever the input sings. The formant bank
+        // rejects the 110 Hz fundamental itself (it rings at its resonances), so pitch is judged by
+        // periodicity: normalised autocorrelation at the robot period (401 samples = 110 Hz at
+        // 44.1 kHz) must beat the input periods (200 samples = 220 Hz) for both inputs.
+        auto autocorrAt = [](const Run& r, size_t from, size_t len, uint32_t lag) {
+            double num = 0.0, den = 0.0;
+            for (size_t i = from; i + lag < from + len; ++i)
+            {
+                num += static_cast<double>(r.l[i]) * r.l[i + lag];
+                den += static_cast<double>(r.l[i]) * r.l[i];
+            }
+            return den > 0.0 ? num / den : 0.0;
+        };
+        const double ac110a = autocorrAt(bossA, 22050, 22050, 401);
+        const double ac220a = autocorrAt(bossA, 22050, 22050, 200);
+        const double ac110b = autocorrAt(bossB, 22050, 22050, 401);
+        std::printf("   robo boss: autocorr@110Hz %.3f, @220Hz %.3f, bossB@110Hz %.3f\n", ac110a, ac220a, ac110b);
+        check(ac110a > ac220a && ac110a > 0.25, "Robo Boss pitch is fixed by Note, independent of the input pitch");
+        check(ac110b > 0.25, "Robo Boss keeps the fixed pitch for a 330 Hz input too");
+        check(rmsOf(bossA, 11025, 44100) > 0.003, "Robo Boss sounds on a voiced modulator");
+        check(maxDiff(bossA, bossB) > 1e-4, "Robo Boss formant follows the input words");
+        // Lexicon style: the tight comb passes the dry voice plus a metallic ring; different sound.
+        const Run lex = renderRobo(1, 45.0, toneSig(220.0));
+        std::printf("   robo lexicon: RMS %.4f (Boss %.4f)\n", rmsOf(lex, 11025, 44100),
+                    rmsOf(bossA, 11025, 44100));
+        check(rmsOf(lex, 11025, 44100) > 0.003, "Robo Lexicon comb sounds on a voiced modulator");
+        check(maxDiff(lex, bossA) > 1e-3, "Robo Lexicon differs from Robo Boss");
+        const double lex220 = goertzel(lex.l, 22050, 22050, 220.0);
+        check(lex220 > 0.0, "Robo Lexicon keeps the dry pitch present");
+        // Block-split invariance in Robo mode (the comb index and formant states are per-sample).
+        {
+            auto renderBlocks = [&](std::vector<uint32_t> blocks, int style) {
+                Instance in;
+                in.set(30, 3);
+                in.set(31, style);
+                in.set(13, 45.0);
+                in.set(22, 0.0);
+                in.activate();
+                Spec sc;
+                sc.frames = 22050;
+                sc.blocks = std::move(blocks);
+                sc.sig = [](uint64_t n, int, int port) {
+                    if (port != 0)
+                        return 0.0f;
+                    const double t = static_cast<double>(n) / 44100.0;
+                    uint64_t x = n * 0x9E3779B97F4A7C15ull + 7;
+                    x ^= x >> 31;
+                    x *= 0x94D049BB133111EBull;
+                    x ^= x >> 29;
+                    // A noise floor keeps frame 0 non-silent (a pure sine starts at exactly 0.0,
+                    // which the idle path would sleep through in 1-frame blocks).
+                    return static_cast<float>(0.25 * std::sin(6.283185307179586 * 220.0 * t) +
+                                              0.08 * (static_cast<double>(x >> 11) / 9007199254740992.0 * 2 - 1));
+                };
+                const Run r = render(in, sc);
+                in.deactivate();
+                return r;
+            };
+            const Run a = renderBlocks({}, 0);
+            const Run b = renderBlocks({1}, 0);
+            check(maxDiff(a, b) == 0.0, "Robo Boss 1-frame blocks bit-identical");
+            const Run c = renderBlocks({}, 1);
+            const Run d = renderBlocks({1}, 1);
+            check(maxDiff(c, d) == 0.0, "Robo Lexicon 1-frame blocks bit-identical");
         }
     }
 }

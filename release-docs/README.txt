@@ -85,7 +85,15 @@ ENCODERS (four pages of six)
 PRESETS
 
   Classic 16, Shortwave 77, Deep Oracle, Whisper Line, Tape Choir, Arcade Robot, Chorale 5, Future 16, VF11 Eleven,
-  Track Carrier (In L / Aux L+R), Send Split (In L / In R).
+  Boss Robot, Planet Rock, Track Carrier (In L / Aux L+R), Send Split (In L / In R).
+
+MODES
+
+  Mode (Engine page) chooses the engine. Retro is the Bode/Moog analog simulation above, voiced with the
+  MAM VF-11 family's warm per-band balance. Future is a digital Radias/Vocodex-style engine (single-stage
+  constant-Q bands, subtractive Gate). VF11 is the MAM VF-11 11-band crossover voicing. Robo is a
+  pitch/formant processor, not a filter-bank vocoder: its Robo switch (Engine page) picks Boss (VT-1 Robot:
+  fixed pitch from Note, free formant from Shift) or Lexicon (the Planet Rock PCM 41 tight feedback comb).
 
 INSTALL
 
@@ -99,7 +107,7 @@ STATUS
   1 skipped: the notes group, which does not apply to an effect) and --unit on
   the ARM build under qemu-arm (34 passed, 0 failed, 0 warnings, 1 skipped). Not
   yet run on a physical SP-16 or in DriftOS, and not yet listened to by ear. The
-  instruction count is an emulated Cortex-A9 figure (59,176.7 average (Retro), 59,185 max
-  per 64-frame callback).
+  instruction count is an emulated Cortex-A9 figure (59,198.7 average (Retro), 59,207 max;
+  Future 61,342.0, VF11 64,730.0, Robo 74,657.7 Boss / 67,873.0 Lexicon per 64-frame callback).
 
 MIT licence; notices in LICENSES.txt.
