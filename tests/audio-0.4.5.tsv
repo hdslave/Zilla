@@ -1,0 +1,87 @@
+# Syllable 0.4.5 original packaged binaries. FNV-1a over float words in callback, channel, frame order.
+# SP-16	Mac arm64	Preset and options
+e39388da8e6f4cb5	96ebac1580ab31f7	arcade-robot --detail
+d198e3d3bddda542	032a2ff5b6ad4b9c	arcade-robot
+360ee8dc04ef959a	360ee8dc04ef959a	boss-robot --cold
+e61f7b6e171fdc3c	e61f7b6e171fdc3c	boss-robot --detail --split=1
+e61f7b6e171fdc3c	e61f7b6e171fdc3c	boss-robot --detail --split=2
+52e2dcf0e870bd49	0188a4f2a07b1155	boss-robot --detail --sweep
+e61f7b6e171fdc3c	e61f7b6e171fdc3c	boss-robot --detail
+274747b6852491a6	274747b6852491a6	boss-robot
+fb61186eea468ae6	462d9bb3c4fa5438	chorale-5 --detail
+f9a021c27149fcfb	8c053198dd3dab1b	chorale-5
+04bc9297fd0b7a9a	07546e4b2824a7f5	classic-16 --cold
+9d7d0e79eabcdd87	f691a0cebd6c5963	classic-16 --detail --split=1
+9d7d0e79eabcdd87	f691a0cebd6c5963	classic-16 --detail --split=2
+3e680dbd445cfc72	9e1fbee392a80ca0	classic-16 --detail --sweep
+9d7d0e79eabcdd87	f691a0cebd6c5963	classic-16 --detail
+5e9142e2021619aa	d0d95501c9fc1a4a	classic-16 --sweep
+790376b9f059527d	2cecfbcf531a48b3	classic-16
+f567d0ecf8b078aa	f567d0ecf8b078aa	clockwork --detail
+b9bf28d73fa2e255	b9bf28d73fa2e255	clockwork
+3b3884f3f460438a	3b3884f3f460438a	copper-choir --detail --split=1
+3b3884f3f460438a	3b3884f3f460438a	copper-choir --detail --split=2
+3b3884f3f460438a	3b3884f3f460438a	copper-choir --detail
+2adbdc5a03cd1098	2adbdc5a03cd1098	copper-choir
+6b56bb17cf4e9e35	48f8bfed663c13ff	crystal-choir --cold
+e046c50ac993417c	256669efe490263f	crystal-choir --detail --split=1
+e046c50ac993417c	256669efe490263f	crystal-choir --detail --split=15
+e046c50ac993417c	256669efe490263f	crystal-choir --detail --split=2
+e046c50ac993417c	256669efe490263f	crystal-choir --detail --split=3
+e046c50ac993417c	256669efe490263f	crystal-choir --detail --split=4
+e046c50ac993417c	256669efe490263f	crystal-choir --detail --split=7
+34d5fdd563846213	6488683521091d95	crystal-choir --detail --sweep
+e046c50ac993417c	256669efe490263f	crystal-choir --detail
+9cb1459ad8673f0e	aa9da2c8ff24fd1b	crystal-choir
+7756bf1fe06d9bf5	fe4dfa4a92ad7cbc	deep-oracle --detail
+a6aa19e0fa94f600	081d87b0cd73f633	deep-oracle
+ca9e4934ad7472fa	ca9e4934ad7472fa	future-16 --detail
+fafc6b7287b17965	fafc6b7287b17965	future-16
+14e70bf74f0d3107	477aa970ea32644c	glass-choir --cold
+45cb28b0016e47c7	06321317711dfa2e	glass-choir --detail --split=1
+45cb28b0016e47c7	06321317711dfa2e	glass-choir --detail --split=2
+940145c735f54268	81d8913a06f8be74	glass-choir --detail --sweep
+45cb28b0016e47c7	06321317711dfa2e	glass-choir --detail
+9912bc55a5442afd	ae855f90e972db16	glass-choir
+06f014f784f635eb	06f014f784f635eb	low-circuit --detail
+eba07ab0088c0338	eba07ab0088c0338	low-circuit
+ce414767801b12d3	f6b2c11ac4daf826	modular-choir --cold
+4341324306ca715f	51d722fb26812e38	modular-choir --detail --split=1
+4341324306ca715f	51d722fb26812e38	modular-choir --detail --split=2
+423f17cafabdd0e3	740b1b62db220909	modular-choir --detail --sweep
+4341324306ca715f	51d722fb26812e38	modular-choir --detail
+5e4e10dd4cf36474	5a6beb0ad74d72a9	modular-choir
+0d7b49d28df2428d	c121785d887a56ce	night-express --detail
+4576ec3e74bbdeb9	13efdfe85f73b691	night-express
+30af706330c0c05e	30af706330c0c05e	orbital --detail
+127b9613b83851b7	127b9613b83851b7	orbital
+fe5ea1dcf988fe61	fe5ea1dcf988fe61	planet-rock --detail
+fe5ea1dcf988fe61	fe5ea1dcf988fe61	planet-rock
+3ec1368184703d70	3ec1368184703d70	satellite --detail
+c39339fcc5675028	c39339fcc5675028	satellite
+0fefe3fa2c95e1ed	ed0334951934a562	send-split --detail
+e00e7ce28f288faf	248b658198ceb86b	send-split
+468f89b9a9b89160	468f89b9a9b89160	servo --detail
+60ca4a9c2bc4fe51	60ca4a9c2bc4fe51	servo
+7a3f775dcd0eef87	7a3f775dcd0eef87	short-circuit --cold
+bc61f7f14fd001e8	bc61f7f14fd001e8	short-circuit --detail --split=1
+bc61f7f14fd001e8	bc61f7f14fd001e8	short-circuit --detail --split=2
+bc61f7f14fd001e8	bc61f7f14fd001e8	short-circuit --detail --sweep
+bc61f7f14fd001e8	bc61f7f14fd001e8	short-circuit --detail
+bc61f7f14fd001e8	bc61f7f14fd001e8	short-circuit
+ff726e5552a9c290	ff726e5552a9c290	shortwave-77 --detail
+0d8d30d1a61610aa	0d8d30d1a61610aa	shortwave-77
+472210ca3a407e5f	472210ca3a407e5f	tape-choir --detail
+24e62b5d10f333e2	24e62b5d10f333e2	tape-choir
+37704e244fe1a659	110c8288f2be87a9	track-carrier --detail
+b99ae5a16891782b	9203aba512cebdd8	track-carrier
+ee2e95feeabeb142	ee2e95feeabeb142	unit-one --detail
+6ddfdf34a86e48e3	6ddfdf34a86e48e3	unit-one
+9c71abd7a1ea0d7e	9c71abd7a1ea0d7e	vf11-11 --cold
+ff6463437ac7d5ed	ff6463437ac7d5ed	vf11-11 --detail --split=1
+ff6463437ac7d5ed	ff6463437ac7d5ed	vf11-11 --detail --split=2
+05060ed92fc78766	1d3560a3a0c518c6	vf11-11 --detail --sweep
+ff6463437ac7d5ed	ff6463437ac7d5ed	vf11-11 --detail
+30ff4061d58d6f36	30ff4061d58d6f36	vf11-11
+dbdbeee3f8411a66	dbdbeee3f8411a66	whisper-line --detail
+2760ebca1c6eb66d	2760ebca1c6eb66d	whisper-line

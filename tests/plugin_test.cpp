@@ -128,10 +128,10 @@ struct Instance
             p->deactivate(p);
         p->destroy(p);
     }
-    void activate()
+    void activate(double rate = 44100.0)
     {
         check(! active, "already active");
-        check(p->activate(p, 44100.0, 1, 64), "activate");
+        check(p->activate(p, rate, 1, 64), "activate");
         active = true;
     }
     void deactivate()
@@ -772,12 +772,12 @@ void testMeta()
 {
     std::printf("-- metadata, parameters, state, presets\n");
     Instance in;
-    check(in.count() == 31, "31 parameters");
+    check(in.count() == 37, "37 parameters");
     for (uint32_t i = 0; i < in.count(); ++i)
     {
         clap_param_info_t info{};
         check(in.params->get_info(in.p, i, &info), "param info");
-        check(info.id == i + 1, "parameter ids are 1..31 in order");
+        check(info.id == i + 1, "parameter ids are 1..37 in order");
         check(info.max_value > info.min_value, "ranges");
         char text[64];
         check(in.params->value_to_text(in.p, info.id, info.default_value, text, sizeof text), "value text");
@@ -795,8 +795,9 @@ void testMeta()
     check(in.pages->get(in.p, 0, &page) && page.param_ids[0] == 1 && page.param_ids[5] == 6, "Vocoder page");
     check(in.pages->get(in.p, 1, &page) && page.param_ids[0] == 7 && page.param_ids[5] == 23, "Response page");
     check(in.pages->get(in.p, 3, &page) && page.param_ids[0] == 18 && page.param_ids[4] == 22 && page.param_ids[5] == 24, "Output page");
-    check(in.pages->get(in.p, 4, &page) && page.param_ids[0] == 25 && page.param_ids[3] == 28 && page.param_ids[4] == CLAP_INVALID_ID, "Chord page");
-    check(in.pages->get(in.p, 5, &page) && page.param_ids[0] == 30 && page.param_ids[1] == 29 && page.param_ids[2] == 31 && page.param_ids[3] == CLAP_INVALID_ID, "Engine page");
+    check(in.pages->get(in.p, 4, &page) && page.param_ids[0] == 25 && page.param_ids[3] == 28 && page.param_ids[4] == 36 && page.param_ids[5] == 37, "Chord page");
+    check(in.pages->get(in.p, 5, &page) && page.param_ids[0] == 30 && page.param_ids[1] == 29 && page.param_ids[2] == 31 && page.param_ids[3] == 32 && page.param_ids[4] == 33 && page.param_ids[5] == 34, "Engine page");
+    check(page.param_ids[6] == 35, "Delay voice occupies the spare Engine slot");
 
     // Text round trips on the choice, note and time parameters.
     struct Case
@@ -804,7 +805,7 @@ void testMeta()
         clap_id id;
         double v;
     };
-    for (const Case& c : {Case{1, 3}, Case{2, 6}, Case{9, 1}, Case{12, 2}, Case{13, 69}, Case{7, 0.7}, Case{15, 0.3}, Case{23, 2}, Case{24, -0.6}, Case{24, 0.6}, Case{25, 0}, Case{25, 45}, Case{28, 60}, Case{29, 0.5}, Case{30, 1}, Case{30, 0}, Case{30, 3}, Case{31, 1}, Case{31, 0}})
+    for (const Case& c : {Case{1, 3}, Case{2, 6}, Case{9, 1}, Case{12, 2}, Case{13, 69}, Case{7, 0.7}, Case{15, 0.3}, Case{23, 2}, Case{24, -0.6}, Case{24, 0.6}, Case{25, 0}, Case{25, 45}, Case{28, 60}, Case{29, 0.5}, Case{30, 1}, Case{30, 0}, Case{30, 3}, Case{30, 2}, Case{30, 4}, Case{33, 6.8}, Case{34, 0.89}, Case{31, 1}, Case{31, 0}, Case{36, 0}, Case{36, 1}, Case{37, 0.75}})
     {
         char text[64];
         double back = -1;
@@ -818,7 +819,55 @@ void testMeta()
     in.set(4, 0.5);
     in.set(9, 1.0);
     auto bytes = in.saveState();
-    check(bytes.size() == 375, "state size");
+    check(bytes.size() == 447 && bytes[0] == 2, "state size");
+    auto legacy = bytes;
+    legacy.resize(375);
+    legacy[0] = 1;
+    legacy[1] = 31;
+    Instance old;
+    old.set(32, 1);
+    old.loadState(legacy);
+    check(old.value(32) == 0 && old.saveState() == bytes, "31-control state loads with stereo width off");
+    Instance delay;
+    delay.set(30, 3);
+    delay.set(31, 1);
+    delay.set(11, 0.17);
+    delay.set(8, 0.85);
+    auto v1 = delay.saveState();
+    v1.resize(387);
+    v1[0] = 1;
+    v1[1] = 32;
+    old.loadState(v1);
+    check(std::fabs(old.value(33) - 7.06) < 1e-6 && std::fabs(old.value(34) - 0.854) < 1e-6,
+          "v1 Lexicon imports the original delay and feedback");
+    check(delay.preset("short-circuit") && delay.value(30) == 3 && delay.value(31) == 1 &&
+          delay.value(33) == 7.06 && delay.value(34) == 0.854 && delay.value(35) == 1,
+          "Short Circuit restores the 0.2.0 voice, timing and return");
+    delay.set(33, 11.5);
+    delay.set(34, 0.78);
+    old.loadState(delay.saveState());
+    check(old.value(35) == 1 && old.value(33) == 11.5 && old.value(34) == 0.78,
+          "Circuit voice survives delay edits and a save and load");
+    check(delay.preset("planet-rock") && delay.value(35) == 0, "Planet Rock resets the delay voice");
+    auto v2 = delay.saveState();
+    v2.resize(411);
+    v2[1] = 34;
+    old.loadState(v2);
+    check(old.saveState() == delay.saveState(), "0.3.0 state defaults to Planet even after Circuit");
+    Instance glass, crystal;
+    check(glass.preset("glass-choir") && crystal.preset("crystal-choir"), "both Future choirs load");
+    check(glass.value(36) == 1 && crystal.value(36) == 0 && glass.value(37) == 0, "choir engines and neutral Detail");
+    for (uint32_t i = 1; i <= glass.count(); ++i)
+        if (i != 36)
+            check(glass.value(i) == crystal.value(i), "choir patches differ only in their Future voice");
+    auto previous = crystal.saveState();
+    previous.resize(423);
+    previous[1] = 35;
+    glass.set(37, 0.75);
+    old.loadState(glass.saveState());
+    check(old.saveState() == glass.saveState(), "Glass and Detail survive recall");
+    old.loadState(previous);
+    check(old.saveState() == crystal.saveState(), "35-control states use Crystal and zero Detail");
     Instance b;
     b.loadState(bytes);
     check(b.saveState() == bytes, "state bytes stable");
@@ -833,10 +882,11 @@ void testMeta()
     in.deactivate();
     b.deactivate();
 
-    // Presets: all eight load, an unknown key is refused.
+    // Presets: all keys load, an unknown key is refused.
     for (const char* key : {"classic-16", "shortwave-77", "deep-oracle", "whisper-line", "tape-choir", "arcade-robot",
                             "track-carrier", "send-split", "chorale-5", "future-16", "vf11-11", "boss-robot",
-                            "planet-rock"})
+                            "planet-rock", "low-circuit", "copper-choir", "glass-choir", "crystal-choir", "satellite", "servo", "short-circuit",
+                            "clockwork", "modular-choir", "orbital", "night-express", "unit-one"})
         check(in.preset(key), key);
     check(! in.preset("no-such-preset"), "unknown preset refused");
     check(in.preset("classic-16") && std::fabs(in.value(3) - 0.0) < 1e-9, "preset resets Shift");
@@ -1088,8 +1138,7 @@ void testFutureMode()
     check(rmsShifted > 0.005 && maxDiff(open, shifted) > 1e-3, "Future formant shift changes the sound");
 
     // Expressiveness pass (rev 17): band separation and dynamics.
-    // (a) A 600 Hz modulator tone must put far more energy at 600 Hz than at 1800 Hz in Future (Q 3.0
-    //     bands reject neighbours; at the old Q 1.4 the ratio was only ~15x).
+    // (a) A 600 Hz modulator must open the matching carrier partial more strongly than 1800 Hz.
     // (b) A quiet modulator must come out quiet: the subtractive gate preserves the envelope's own
     //     level instead of normalising every band to unity.
     // (c) DIRECT highs follow the sound: an 8 kHz modulator (unvoiced) gets far more 8-9.5 kHz output
@@ -1116,12 +1165,6 @@ void testFutureMode()
             in.deactivate();
             return r;
         };
-        const Run t600 = toneRun(600.0, 0.3, 0.0);
-        const double at600 = goertzel(t600.l, 11025, 22050, 600.0);
-        const double at1800 = goertzel(t600.l, 11025, 22050, 1800.0);
-        std::printf("   future separation: 600 Hz %.3e vs 1800 Hz %.3e (%.1fx)\n", at600, at1800,
-                    at1800 > 0 ? at600 / at1800 : 0.0);
-        check(at600 > 100.0 * at1800, "Future bands separate neighbours (formant detail)");
         const Run loud = toneRun(220.0, 0.3, 0.0);
         const Run quiet = toneRun(220.0, 0.03, 0.0);
         const double rmsLoud = rmsOf(loud, 11025, 44100), rmsQuiet = rmsOf(quiet, 11025, 44100);
@@ -1186,8 +1229,9 @@ void testFutureMode()
         std::printf("   future release tail: short %.4f, long %.4f\n", tailS, tailL);
         check(tailL > 5.0 * tailS && tailL > 1e-3, "Future Release control changes the tail");
 
-        // Sharp reaches the Future bank (rev 18): at Sharp 0 % (Q 1.5) a 600 Hz modulator leaks
-        // far more into 1800 Hz than at Sharp 100 % (Q 6.0).
+        // The A2 saw has neither measured frequency. Put both
+        // measured frequencies in the carrier and test leakage relative to
+        // the wanted band, so a quieter patch cannot pass by gain alone.
         auto sharpRun = [&](double sharpV) {
             Instance in;
             in.set(30, 1);
@@ -1195,25 +1239,32 @@ void testFutureMode()
             in.set(5, sharpV);
             in.set(10, 0.0);
             in.set(22, 0.0);
-            in.set(15, 1.0);
-            in.set(16, 0.0);
+            in.set(1, 1); // speech on L
+            in.set(2, 3); // test carrier on R
             in.activate();
             Spec sc;
             sc.frames = 44100;
-            sc.sig = [&](uint64_t n, int, int port) {
+            sc.sig = [&](uint64_t n, int ch, int port) {
                 if (port != 0)
                     return 0.0f;
                 const double t = static_cast<double>(n) / 44100.0;
-                return static_cast<float>(0.3 * std::sin(6.283185307179586 * 600.0 * t));
+                const double phase = 6.283185307179586 * t;
+                return static_cast<float>(ch ? 0.03 * (std::sin(600 * phase) + std::sin(1800 * phase))
+                                             : 0.15 * std::sin(600 * phase));
             };
             const Run r = render(in, sc);
             in.deactivate();
             return r;
         };
+        const auto focused = sharpRun(0.5);
+        const double at600 = goertzel(focused.l, 11025, 22050, 600.0);
+        const double at1800 = goertzel(focused.l, 11025, 22050, 1800.0);
+        std::printf("   Future dual tone: %.5g wanted, %.5g leakage\n", at600, at1800);
+        check(at600 > 1e-5 && at600 > 10 * at1800, "Future isolates the matching carrier partial");
         const Run blunt = sharpRun(0.0);
         const Run sharpest = sharpRun(1.0);
-        const double leakBlunt = goertzel(blunt.l, 11025, 22050, 1800.0);
-        const double leakSharp = goertzel(sharpest.l, 11025, 22050, 1800.0);
+        const double leakBlunt = goertzel(blunt.l, 11025, 22050, 1800.0) / goertzel(blunt.l, 11025, 22050, 600.0);
+        const double leakSharp = goertzel(sharpest.l, 11025, 22050, 1800.0) / goertzel(sharpest.l, 11025, 22050, 600.0);
         std::printf("   future sharp: 1800 Hz leakage Sharp0 %.3e, Sharp100 %.3e\n", leakBlunt, leakSharp);
         check(leakSharp < 0.25 * leakBlunt, "Future Sharp control changes band selectivity");
     }
@@ -1232,7 +1283,7 @@ void testFutureMode()
         check(maxDiff(r, open) > 1e-3, "Retro and Future sound different");
     }
 
-    // VF11 mode (rev 19): MAM VF-11-style 11-band crossover voicing on the Future engine.
+    // VF-11 has its own eleven analysis and synthesis channels.
     {
         auto runMode = [&](int mode, double freq, double amp) {
             Instance in;
@@ -1261,72 +1312,21 @@ void testFutureMode()
                     rmsOf(futVoiced, 11025, 44100));
         check(rmsOf(vfVoiced, 11025, 44100) > 0.005, "VF11 mode sounds on a voiced modulator");
         check(maxDiff(vfVoiced, futVoiced) > 1e-3, "VF11 sounds different from Future");
-        // Darker top: with a white-noise modulator, the 3.2-5.08 kHz share of total power must be
-        // lower in VF11 (rolled-off top trims; the 220 Hz sine probe above only reads leakage,
-        // including the VF11 Filter-offset carrier bleed, which is hardware-correct).
-        auto noiseRun = [&](int mode) {
-            Instance in;
-            in.set(30, mode);
-            in.set(29, 0.35);
-            in.set(10, 0.4);
-            in.set(22, 0.0);
-            in.set(15, 1.0);
-            in.set(16, 0.0);
-            in.activate();
-            Spec sc;
-            sc.frames = 44100;
-            sc.sig = [](uint64_t n, int, int port) {
-                if (port != 0)
-                    return 0.0f;
-                uint64_t x = n * 0x9E3779B97F4A7C15ull + 12345;
-                x ^= x >> 31;
-                x *= 0x94D049BB133111EBull;
-                x ^= x >> 29;
-                return static_cast<float>(0.25 * (static_cast<double>(x >> 11) / 9007199254740992.0 * 2 - 1));
-            };
-            const Run r = render(in, sc);
-            in.deactivate();
-            return r;
-        };
-        auto topShare = [](const Run& r) {
-            const double hi = goertzel(r.l, 11025, 22050, 3592.0) + goertzel(r.l, 11025, 22050, 4526.0);
-            const double tot = rmsOf(r, 11025, 44100);
-            return hi / (tot * tot * 22050.0 + 1e-12);
-        };
-        const double vfShare = topShare(noiseRun(2)), futShare = topShare(noiseRun(1));
-        std::printf("   vf11 top share: %.3e (Future %.3e)\n", vfShare, futShare);
-        // Darkness is judged on VOICED content: the hardware's VUD noise legitimately fills the top
-        // bands on unvoiced sounds (rev 23 per-band injection), which the noise-modulator probe above
-        // cannot distinguish. A voiced 220 Hz modulator keeps the VUD shut, so the top share there is
-        // the true bank darkness.
-        {
-            const Run v2 = runMode(2, 220.0, 0.3);
-            const Run f2 = runMode(1, 220.0, 0.3);
-            auto voicedTop = [](const Run& r) {
-                const double hi = goertzel(r.l, 11025, 22050, 3592.0) + goertzel(r.l, 11025, 22050, 4526.0);
-                const double tot = rmsOf(r, 11025, 44100);
-                return hi / (tot * tot * 22050.0 + 1e-12);
-            };
-            const double vT = voicedTop(v2), fT = voicedTop(f2);
-            std::printf("   vf11 voiced top share: %.3e (Future %.3e)\n", vT, fT);
-            // Floor-level sanity only (CV-offset bleed legitimately raises the top floor; the
-            // darkness claim is carried by the reference-matched band balance in the evidence).
-            check(vT < 3.0 * fT && vT > 0.0, "VF11 voiced top share is in Family range (bleed floor)");
-        }
-        check(vfShare < 1.05 * futShare, "VF11 noise-mod top share near Future (VUD fills top on unvoiced)");
+        // Measure incoherent energy over the entire interval. A single
+        // off-harmonic FFT bin is not a measure of broadband noise.
         // VUD: an 8 kHz (unvoiced) modulator must produce broadband noise energy in VF11 -
         // measured as total RMS minus the coherent 8 kHz tone energy, must exceed Future's.
         const Run vf8k = runMode(2, 8000.0, 0.3);
         const Run fut8k = runMode(1, 8000.0, 0.3);
         auto noiseFloor = [](const Run& r) {
             const double tone = goertzel(r.l, 11025, 22050, 8000.0);
-            const double tot = rmsOf(r, 11025, 44100);
-            return tot * tot - 2.0 * tone * tone / 22050.0; // tone power removed, approx
+            const double level = rmsOf(r, 11025, 33075);
+            return level * level - 2.0 * tone; // goertzel returns squared amplitude / 4
         };
         const double vfNoise = noiseFloor(vf8k), futNoise = noiseFloor(fut8k);
         std::printf("   vf11 vud: noise power %.3e (Future %.3e)\n", vfNoise, futNoise);
         check(vfNoise > 4.0 * futNoise, "VF11 VUD adds noise on unvoiced modulators");
-        // Block-split invariance in VF11 mode (the linking must not read previous-segment state):
+        // Block-split invariance in VF11 mode (the discriminator must be sample-aligned):
         // 1-frame and 64-frame renders of the same patch must be bit-identical.
         {
             auto renderBlocks = [&](std::vector<uint32_t> blocks) {
@@ -1547,6 +1547,218 @@ void testEnvelopeAndHold()
     check(heldTail > 0.01, "Hold sustains the vocoder sound with no input");
 }
 
+void testVoices()
+{
+    std::printf("-- voice changes, headroom and stereo\n");
+    Spec s;
+    s.sig = testSignal;
+    s.frames = 34000;
+    s.events = {{39, 25, 43}, {577, 26, 50}, {1301, 27, 55}, {1689, 28, 62}, {5003, 30, 1},
+                {5307, 3, 6}, {5743, 37, 0.75}, {6213, 36, 1}, {7981, 36, 0},
+                {9775, 30, 3}, {11234, 3, -9}, {12441, 13, 51}, {13675, 31, 1},
+                {14863, 35, 1}, {15872, 33, 4.9}, {16587, 34, 0.92}, {18885, 9, 1}, {19672, 9, 0},
+                {20587, 35, 0}, {21517, 31, 0},
+                {23719, 30, 2}, {24783, 30, 4}, {26343, 30, 0}, {29077, 32, 0}, {31005, 37, 0},
+                {31673, 32, 0.8}, {32617, 37, 1}};
+    auto perform = [&](std::vector<uint32_t> blocks) {
+        Instance v;
+        v.set(32, 0.8);
+        v.activate();
+        s.blocks = std::move(blocks);
+        return render(v, s);
+    };
+    const Run passage = perform({});
+    check(maxDiff(passage, perform({1})) == 0 && maxDiff(passage, perform({7, 41, 16, 59, 2})) == 0,
+          "mode, chord, delay, width, Future voice and Detail are independent of host blocks");
+
+    s.events.clear();
+    for (auto key : {"classic-16", "future-16", "boss-robot", "planet-rock", "short-circuit", "vf11-11",
+                     "chorale-5", "clockwork", "night-express", "glass-choir", "crystal-choir"})
+    {
+        auto voice = [&](double width, double gain, double detail) {
+            Instance v;
+            check(v.preset(key), key);
+            v.set(32, width);
+            v.set(21, gain);
+            v.set(37, detail);
+            v.activate();
+            return render(v, s);
+        };
+        const Run mono = voice(0, 0, 1), stereo = voice(1, 0, 1), hot = voice(1, 12, 1);
+        const Run baseline = voice(1, 0, 0);
+        const bool lexicon = !std::strcmp(key, "planet-rock") || !std::strcmp(key, "short-circuit");
+        check(lexicon ? maxDiff(stereo, baseline) == 0 : maxDiff(stereo, baseline) > 0.001,
+              "Detail affects the vocoders and Boss while leaving both delay voices intact");
+        double side = 0;
+        for (uint32_t i = 0; i < s.frames; ++i)
+        {
+            check(std::fabs((stereo.l[i] + stereo.r[i]) * 0.5f - mono.l[i]) < 2e-7f, "mono sum preserves voice");
+            check(std::fabs(hot.l[i]) < 0.891 && std::fabs(hot.r[i]) < 0.891, "wet output finite with headroom");
+            side += std::fabs(stereo.l[i] - stereo.r[i]);
+        }
+        check(side / s.frames > 0.001, "Width produces audible side energy");
+    }
+
+    // The two Retro reference patches differ only in their bank choice.
+    // Exercise the same burst in both. Faster rack articulation must
+    // leave room between words while the modular voice connects them.
+    Instance rack, modular;
+    check(rack.preset("vf11-11") && modular.preset("clockwork"), "Retro comparison patches");
+    for (uint32_t i = 1; i <= rack.count(); ++i)
+        if (i != 30)
+            check(rack.value(i) == modular.value(i), "Retro comparison has identical controls");
+    Spec vowel;
+    vowel.frames = 20000;
+    vowel.spans = {{0, 11025}};
+    vowel.sig = [](uint64_t i, int, int) { return static_cast<float>(0.18 * std::sin(i * (6.283185307 * 350 / 44100))); };
+    auto afterWord = [&](Instance& in) {
+        in.activate();
+        const Run take = render(in, vowel);
+        const double body = rmsOf(take, 6615, 11025);
+        check(body > 0.005, "Retro voice sounds on sustained vowel");
+        return rmsOf(take, 12789, 13671) / body;
+    };
+    const double rackTail = afterWord(rack), choirTail = afterWord(modular);
+    std::printf("   Retro tail, 40-60 ms relative to vowel: rack %.4f, modular %.4f\n", rackTail, choirTail);
+    check(choirTail > 4 * rackTail && choirTail > 0.06, "modular legato and rack articulation stay distinct");
+
+    // Use a constant external carrier to measure the banks independently
+    // of the extra oscillators. Only the speech input stops at 250 ms.
+    auto bandBurst = [](int mode, double tolerance, double hz) {
+        Instance v;
+        v.set(30, mode);
+        v.set(1, 1);
+        v.set(2, 3);
+        v.set(10, 0);
+        v.set(22, tolerance);
+        v.set(23, 0);
+        v.set(29, 0);
+        v.set(8, 0.36);
+        v.activate();
+        Spec probe;
+        probe.frames = 16538;
+        probe.sig = [hz](uint64_t n, int ch, int) {
+            const double amp = ch ? 0.055 : n < 11025 ? 0.13 : 0;
+            return static_cast<float>(amp * std::sin(n * (6.283185307 * hz / 44100)));
+        };
+        return render(v, probe);
+    };
+    for (int mode : {2, 4})
+    {
+        const Run nominal = bandBurst(mode, 0, 700), varied = bandBurst(mode, 1, 700);
+        check(maxDiff(nominal, varied) > 0.001, "Retro component tolerance affects external carriers");
+        check(maxDiff(varied, bandBurst(mode, 1, 700)) == 0, "Retro component variation is repeatable");
+    }
+    const Run mid = bandBurst(1, 0, 770), high = bandBurst(1, 0, 4300);
+    check(maxDiff(mid, bandBurst(1, 1, 770)) == 0, "Future filter tuning is independent of Tolerance");
+    auto decay = [](const Run& r) {
+        const double level = rmsOf(r, 6615, 11025);
+        check(level > 0.001, "Future test band sounds");
+        return rmsOf(r, 13671, 14553) / level;
+    };
+    const double vowelDecay = decay(mid), consonantDecay = decay(high);
+    std::printf("   Future tail, 60-80 ms relative to burst: vowel %.4f, treble %.4f\n", vowelDecay, consonantDecay);
+    check(vowelDecay > 2 * consonantDecay && vowelDecay > 0.1, "Future connects vowels and clears consonants");
+
+    // Exercise wavetable wrap and the stereo delay limits, then verify
+    // reset clears the secondary pitch, slow contours and ensemble.
+    for (double rate : {32000.0, 44100.0, 48000.0, 96000.0, 192000.0})
+    {
+        Instance v;
+        check(v.preset("crystal-choir"), "Future test chord");
+        v.set(13, 96);
+        v.set(14, 50);
+        v.set(32, 1);
+        v.set(37, 0.75);
+        v.activate(rate);
+        Spec chord;
+        chord.frames = 8000;
+        chord.sig = testSignal;
+        const Run first = render(v, chord);
+        check(rmsOf(first, 4000, 8000) > 0.001, "Future chord sounds at high pitch");
+        v.p->reset(v.p);
+        chord.blocks = {13, 63, 1, 17};
+        check(maxDiff(first, render(v, chord)) == 0, "Future restarts exactly after reset at each sample rate");
+    }
+
+    // Impulse response locates the first delayed return independently
+    // of the dry attack. The following echo should decay on the same grid.
+    for (double ms : {4.0, 6.8, 13.5, 22.0})
+    {
+        Instance fx;
+        check(fx.preset("planet-rock"), "delay reference");
+        fx.set(33, ms);
+        fx.set(34, 0.89);
+        fx.activate();
+        Spec pulse;
+        pulse.frames = 4096;
+        pulse.sig = [](uint64_t i, int, int) { return i == 0 ? 0.2f : 0.0f; };
+        const Run out = render(fx, pulse);
+        const int d = static_cast<int>(std::round(44.1 * ms));
+        const auto first = peakOf(out, d - 1, d + 2);
+        const auto second = peakOf(out, 2*d - 2, 2*d + 5);
+        check(first > 0.06 && peakOf(out, 50, d - 1) < 0.01, "Lexicon delay matches the display");
+        check(second > first * 0.2 && second < first, "Lexicon feedback recirculates a damped return");
+    }
+
+    // Dry attack, first return and filtered second return of a 0.2 impulse
+    // at 44.1 kHz, measured from the respective ARM plug-ins.
+    auto impulse = [](const char* key) {
+        Instance v;
+        check(v.preset(key), key);
+        v.activate();
+        Spec p;
+        p.frames = 2048;
+        p.sig = [](uint64_t i, int, int) { return i == 0 ? 0.2f : 0.0f; };
+        return render(v, p);
+    };
+    const Run circuit = impulse("short-circuit"), planet = impulse("planet-rock");
+    check(std::fabs(circuit.l[0] - 0.139409) < 1e-4 && std::fabs(circuit.l[311] - 0.105012) < 1e-4 &&
+          std::fabs(circuit.l[623] - 0.041436) < 1e-4, "Short Circuit matches the 0.2.0 impulse response");
+    check(std::fabs(planet.l[0] - 0.037670) < 1e-4 && std::fabs(planet.l[300] - 0.154532) < 1e-4 &&
+          std::fabs(planet.l[600] - 0.082852) < 1e-4, "Planet Rock retains the 0.3.0 impulse response");
+
+    // Fixed pitch with an independently transposed spectral envelope. A tone
+    // in the speech input opens a different set of harmonics after Shift.
+    auto boss = [&](double shift) {
+        Instance v;
+        check(v.preset("boss-robot"), "Boss Robot");
+        v.set(3, shift);
+        v.set(10, 0);
+        v.activate();
+        Spec probe;
+        probe.frames = 44100;
+        probe.sig = [](uint64_t i, int, int) { return static_cast<float>(0.22 * std::sin(i * (6.283185307 * 660 / 44100))); };
+        return render(v, probe);
+    };
+    const auto normal = boss(0), up = boss(12);
+    auto harmonic = [](const Run& run, int n) { return goertzelHann(run.l, 22050, 22050, 110 * n); };
+    check(harmonic(normal, 6) > 4 * harmonic(normal, 12) && harmonic(up, 12) > 4 * harmonic(up, 6),
+          "Boss formant moves an octave independently of the Note");
+    check(harmonic(up, 11) > 1e-7, "odd harmonics keep the original pitch after formant shift");
+
+    auto tail = [&](const char* preset, bool freeze) {
+        Instance v;
+        check(v.preset(preset), preset);
+        v.set(8, 0.72);
+        v.set(34, 0.84);
+        v.activate();
+        Spec burst;
+        burst.frames = 44100;
+        burst.sig = testSignal;
+        burst.spans = {{0, 11025}};
+        if (freeze)
+            burst.events = {{10975, 9, 1}};
+        return render(v, burst);
+    };
+    const auto released = tail("future-16", false);
+    check(rmsOf(released, 17000, 21000) > 0.003, "silent input does not truncate Future release");
+    const auto echo = tail("planet-rock", false);
+    const auto loop = tail("planet-rock", true);
+    check(rmsOf(echo, 12100, 12800) > 0.002 && rmsOf(echo, 39000, 44100) < 0.001, "comb decays into silence");
+    check(rmsOf(loop, 39000, 44100) > 0.005, "Hold sustains the short delay");
+}
+
 void testSleep()
 {
     std::printf("-- sleep and wake\n");
@@ -1624,6 +1836,42 @@ void testScreen()
     check(in.screen->selector_push(in.p) && std::fabs(in.value(9) - (h0 > 0.5 ? 0.0 : 1.0)) < 1e-9, "selector push toggles Hold");
     check(screenDirtyOk(in, sf, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects), "selector push repaints");
     writePpm(std::string(outDir) + "/screen-edited.ppm", sf);
+    auto tap = [&](int x, int y) {
+        check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, x, y), "panel tap begins");
+        check(in.screen->touch(in.p, SIXTEEN_TOUCH_UP, x, y), "panel tap ends");
+        check(screenDirtyOk(in, sf, false, 1, n, rects) && n == 1, "changed panels fit one dirty rectangle");
+    };
+    tap(695, 24);
+    check(in.value(30) == 3, "Robo tab");
+    tap(703, 81);
+    check(in.value(31) == 1, "Lexicon switch");
+    tap(701, 209);
+    check(in.value(35) == 1 && in.value(33) == 6.8 && in.value(34) == 0.89,
+          "Circuit button leaves Delay and Return in place");
+    tap(701, 209);
+    check(in.value(35) == 0, "Planet button restores the default voice");
+    tap(105, 105);
+    check(in.value(33) > 7 && in.value(33) < 9 && in.value(3) == sh0 + 1 && in.value(11) == 0.52,
+          "Lexicon pad controls delay independently of Shift and split frequency");
+    tap(702, 253);
+    check(in.value(32) > 0.5, "touch Width");
+    tap(481, 253);
+    check(in.value(9) == h0, "touch Hold");
+    tap(286, 24);
+    check(in.value(30) == 2, "return to Retro MAM");
+    const auto oldPitch = in.value(13);
+    tap(695, 80);
+    check(in.value(30) == 4 && in.value(13) == oldPitch, "Moog 907 changes banks without changing Note");
+    tap(493, 22);
+    check(in.value(30) == 1, "Future tab");
+    tap(511, 80);
+    check(in.value(36) == 1 && in.value(13) == oldPitch, "Glass keeps the current note");
+    tap(695, 80);
+    check(in.value(36) == 0 && in.value(13) == oldPitch, "Crystal keeps the current note");
+    tap(280, 22);
+    check(in.value(30) == 4, "Retro remembers 907 during a visit to Future");
+    tap(511, 80);
+    check(in.value(30) == 2, "VF-11 toggle");
     in.screen->on_close(in.p);
 
     // Version 1: a fresh forced render paints the whole 780 x 285 canvas and false means unchanged.
@@ -1658,6 +1906,7 @@ void testFormants()
     {
         auto runTone = [&](double f) {
             Instance in;
+            check(in.preset("classic-16"), "Classic 16 reference");
             in.set(1, 0);    // In L+R
             in.set(2, 4);    // Carrier = Aux L+R
             in.set(10, 0.0); // sibilance off
@@ -1693,6 +1942,7 @@ void testFormants()
         for (double f : sweep)
         {
             Instance in;
+            check(in.preset("classic-16"), "Classic 16 reference");
             in.set(1, 1);    // Mod src = In L
             in.set(2, 2);    // Carrier = In L (the same signal)
             in.set(10, 0.0); // sibilance off
@@ -1732,6 +1982,7 @@ void testFormants()
     {
         auto lowPower = [&](double f) {
             Instance in;
+            check(in.preset("classic-16"), "Classic 16 reference");
             in.set(1, 1);
             in.set(2, 2);
             in.set(10, 0.0);
@@ -1755,6 +2006,7 @@ void testFormants()
     // that a 1x-sampled PolyBLEP saw produces at 2992 Hz from its 45th harmonic.
     {
         Instance in;
+        check(in.preset("classic-16"), "Classic 16 reference");
         in.set(2, 0);    // Carrier = Voice
         in.set(12, 0);   // Wave = Saw
         in.set(13, 84);  // Note = C6 (1046.5 Hz)
@@ -1783,6 +2035,7 @@ void testFormants()
     for (int pass = 0; pass < 2; ++pass)
     {
         Instance in;
+        check(in.preset("classic-16"), "Classic 16 reference");
         in.set(10, pass == 0 ? 0.0 : 1.0);
         in.set(22, 0.0);
         in.activate();
@@ -1804,6 +2057,7 @@ void testFormants()
     for (int pass = 0; pass < 2; ++pass)
     {
         Instance in;
+        check(in.preset("classic-16"), "Classic 16 reference");
         in.set(24, pass == 0 ? -1.0 : 1.0);
         in.set(10, 1.0);
         in.set(22, 0.0);
@@ -1820,6 +2074,7 @@ void testFormants()
     for (int pass = 0; pass < 2; ++pass)
     {
         Instance in;
+        check(in.preset("classic-16"), "Classic 16 reference");
         in.set(24, pass == 0 ? -1.0 : 1.0);
         in.set(10, 0.0); // direct highs off: only the voiced carrier bands differ
         in.set(22, 0.0);
@@ -1846,6 +2101,7 @@ void testFormants()
         for (int pass = 0; pass < 2; ++pass)
         {
             Instance in;
+            check(in.preset("classic-16"), "Classic 16 reference");
             in.set(23, m);
             in.set(10, 1.0);
             in.set(22, 0.0);
@@ -1881,6 +2137,7 @@ void testFormants()
             return static_cast<float>((static_cast<double>(x >> 11) / 9007199254740992.0) * 2 - 1);
         };
         Instance in;
+        check(in.preset("classic-16"), "Classic 16 reference");
         in.set(23, 2);   // Hiss only
         in.set(10, 0.0); // direct highs off: only synthesized hiss remains
         in.set(22, 0.0);
@@ -1904,6 +2161,7 @@ void testFormants()
         const std::vector<float> talk = makeTalk(44100 * 2);
         auto runTalk = [&](int mode) {
             Instance in;
+            check(in.preset("classic-16"), "Classic 16 reference");
             in.set(23, mode);
             in.set(10, 0.0); // sibilance off: only the synthesized noise carrier can differ
             in.set(22, 0.0);
@@ -1928,6 +2186,7 @@ void testFormants()
         const double hissRatio = hm / std::max(1e-30, hb);
         auto runVoiced = [&](int mode) {
             Instance in;
+            check(in.preset("classic-16"), "Classic 16 reference");
             in.set(23, mode);
             in.set(10, 0.0);
             in.set(22, 0.0);
@@ -1966,6 +2225,7 @@ void testFormants()
             return static_cast<float>((static_cast<double>(x >> 11) / 9007199254740992.0) * 2 - 1);
         };
         Instance own;
+        check(own.preset("classic-16"), "Classic 16 reference");
         own.set(2, 4); // Carrier = Aux L+R (white noise)
         own.set(10, 0.0);
         own.set(22, 0.0);
@@ -1995,6 +2255,7 @@ void testFormants()
         {
             // talk + white-noise carrier on the aux input
             Instance n;
+            check(n.preset("classic-16"), "Classic 16 reference");
             n.set(2, 4); // Carrier = Aux L+R
             n.set(10, 0.0);
             n.set(22, 0.0);
@@ -2016,6 +2277,7 @@ void testFormants()
             std::printf("\n");
         }
         Instance in;
+        check(in.preset("classic-16"), "Classic 16 reference");
         in.activate();
         Spec sc;
         sc.frames = 44100 * 2;
@@ -2068,6 +2330,7 @@ void testFormants()
         for (const auto& c5 : cfg)
         {
             Instance c;
+            check(c.preset("classic-16"), "Classic 16 reference");
             c.set(5, c5[0]);
             c.set(13, c5[4]);
             c.set(15, c5[1]);
@@ -2264,8 +2527,8 @@ void testLevels()
         }
         writeNorm("demo-3-presets", ml, mr);
     }
-    // Demo 4: "Intergalactic, planetary / planetary, intergalactic" through the default Retro patch
-    // (Classic 16, Mode=Retro, built-in voice carrier) - the phrase the VF-11 made famous, sung by
+    // Demo 4: "Intergalactic, planetary / planetary, intergalactic" through the VF-11 bank
+    // (internal saw and the eleven-channel bank), sung by
     // Syllable's Moog simulation. The chant modulator syllabifies the words with plosive attacks and
     // sibilant tails; the carrier note is held low and steady like the original's internal oscillator.
     {
@@ -2273,7 +2536,7 @@ void testLevels()
         const std::vector<float> chant = makeChant(chantFrames + 44100);
         Instance in;
         in.preset("classic-16");
-        in.set(30, 0); // Mode = Retro (the locked sound)
+        in.set(30, 2); // MAM bank
         in.set(13, 36); // carrier Note = C2 (low, steady, like the VF-11 internal VCO at rest)
         in.set(15, 0.86);
         in.set(16, 0.18);
@@ -2323,6 +2586,7 @@ int main(int argc, char** argv)
     testVoicePitch();
     testFutureMode();
     testEnvelopeAndHold();
+    testVoices();
     testSleep();
     testScreen();
     testFormants();

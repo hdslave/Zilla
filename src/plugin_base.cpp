@@ -26,6 +26,11 @@ PluginBase::PluginBase(const clap_host_t* host, const PluginDef& def) : host_(ho
 
 int PluginBase::indexOf(clap_id id) const
 {
+    // Syllable has contiguous IDs starting at one. Validate the mapping
+    // so a later parameter reorder still uses the general lookup.
+    const uint32_t index = id - 1u;
+    if (index < def_.paramCount && def_.params[index].id == id)
+        return static_cast<int>(index);
     for (uint32_t i = 0; i < def_.paramCount; ++i)
         if (def_.params[i].id == id)
             return static_cast<int>(i);

@@ -56,7 +56,7 @@ struct PluginDef
 };
 
 
-constexpr uint32_t kMaxParams = 32; // Syllable uses 28
+constexpr uint32_t kMaxParams = 37;
 constexpr uint32_t kMaxFrames = 64; // the largest block: hosts call activate(rate, 1, 64) (SPEC 3, Audio)
 
 // The number of parameters in a table, for PluginDef::paramCount; a table larger than kMaxParams does not compile.
@@ -167,26 +167,22 @@ template <class Render, class Handle> void PluginBase::slices(const clap_process
 {
     const uint32_t frames = p->frames_count;
     const uint32_t count = p->in_events ? p->in_events->size(p->in_events) : 0;
-    uint32_t frame = 0, next = 0;
-    for (;;)
+    // Fetch each event once. Only positive spans render, so simultaneous
+    // events remain ordered and events beyond the block apply at its end.
+    uint32_t frame = 0;
+    for (uint32_t next = 0; next < count; ++next)
     {
-        // Every event due at this frame (or, at the end of the block, any left over).
-        while (next < count)
+        const clap_event_header_t* e = p->in_events->get(p->in_events, next);
+        const uint32_t end = std::min(frames, e->time);
+        if (end > frame)
         {
-            const clap_event_header_t* e = p->in_events->get(p->in_events, next);
-            if (e->time > frame && frame < frames)
-                break;
-            handle(e);
-            ++next;
+            render(frame, end);
+            frame = end;
         }
-        if (frame >= frames)
-            return;
-        uint32_t end = frames;
-        if (next < count)
-            end = std::min(end, p->in_events->get(p->in_events, next)->time);
-        render(frame, end);
-        frame = end;
+        handle(e);
     }
+    if (frame < frames)
+        render(frame, frames);
 }
 
 } // namespace syl

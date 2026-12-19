@@ -41,6 +41,7 @@ class Ramp
             value_ = target_;
         return value_;
     }
+    uint32_t remaining() const { return left_; }
     bool settled() const { return left_ == 0; }
     // Per-sample hot-path read: when settled, value_ == target_ (snap/next maintain it), so returning
     // value_ is bit-identical to next() and skips the (already-zero) countdown test and store.

@@ -53,9 +53,15 @@ enum VocoderParam : clap_id
     kNote5,
     kGate,
     kMode,
-    kRoboStyle
+    kRoboStyle,
+    kWidth,
+    kDelay,
+    kReturn,
+    kDelayVoice,
+    kFutureVoice,
+    kDetail
 };
-constexpr uint32_t kParamCount = 31;
+constexpr uint32_t kParamCount = kDetail;
 inline uint32_t paramIndex(VocoderParam id)
 {
     return id - 1;
@@ -94,6 +100,7 @@ class VocoderScreen
   private:
     enum Panel
     {
+        kModeStrip,
         kFormant,
         kResponse,
         kBands,
@@ -110,7 +117,9 @@ class VocoderScreen
     {
         kNoDrag,
         kFormantDrag,
-        kResponseDrag
+        kResponseDrag,
+        kWidthDrag,
+        kButton
     };
     bool differs(Panel panel, const View& a, const View& b) const;
     void draw(Canvas& c, Panel panel, const View& v);
@@ -122,7 +131,9 @@ class VocoderScreen
     Rect rect_[kPanels];
     View shown_{};
     bool valid_ = false;
+    int retroChoice_ = 2;
     Drag drag_ = kNoDrag;
+    VocoderParam xParam_ = kShift, yParam_ = kSharp;
 };
 
 class Vocoder final : public PluginBase
@@ -132,8 +143,8 @@ class Vocoder final : public PluginBase
 
     static constexpr uint32_t kBands = 16;
     // Shared by the Retro and Future engines (vocoder.cpp / future.cpp).
-    static constexpr float kFutureMakeup = 33.0f; // Future wet gain (single-stage bank; calibrated to the test signal)
-    static constexpr float kVf11Makeup = 40.0f; // VF11 wet gain (grouped-band trims; calibrated to the test signal)
+    static constexpr float kFutureMakeup = 23.0f; // Future wet gain (single-stage bank; calibrated to the test signal)
+    static constexpr float kVf11Makeup = 31.5f;
     static constexpr uint32_t kLpfMask[4] = {0xFFFFFFFFu, 0u, 0u, 0u}; // lane 0 of group 0 is the band-0 low-pass
     static constexpr uint32_t kControlFrames = 16; // the control rate: envelopes, tuning and the bank coefficients
 
@@ -149,11 +160,21 @@ class Vocoder final : public PluginBase
   protected:
     bool onActivate(double sampleRate) override;
     void onReset() override;
+    void upgradeState(uint8_t, double* values) override;
     clap_process_status onProcess(const clap_process_t* p) override;
     const void* onExtension(const char* id) override;
     void onParamChanged(uint32_t index, double value) override;
 
   private:
+    // Tolerance scales these fixed parts variations so a patch is repeatable.
+    static constexpr float kScatterPitchA[kBands] = {-0.848f, -0.590f, 0.103f, 0.257f, 0.831f, -0.007f, -0.047f, 0.234f,
+                                                       -0.876f, 0.788f,  -0.899f, 0.006f, -0.383f, 0.996f, -0.178f, 0.816f};
+    static constexpr float kScatterPitchS[kBands] = {-0.935f, 0.315f, -0.138f, -0.127f, -0.724f, 0.214f, -0.736f, -0.124f,
+                                                       -0.613f, 0.389f, 0.734f,  0.432f,  0.510f,  -0.892f, -0.792f, -0.539f};
+    static constexpr float kScatterGain[kBands] = {-0.569f, 0.038f, 0.611f, -0.797f, 0.644f, -0.910f, -0.898f, -0.124f,
+                                                     -0.659f, 0.641f, 0.844f, -0.722f, -0.966f, -0.674f, 0.922f, -0.110f};
+    static_assert(kBands == 16, "the scatter tables list sixteen bands");
+
     struct Route
     {
         int cur = 0;
@@ -162,8 +183,8 @@ class Vocoder final : public PluginBase
     };
     struct Bands // coefficients and state of the two 16-band, 4-pole filter banks
     {
-        // Two stagger-tuned 2-pole stages per channel: A = stage 1, B = stage 2. Band 0 is a 4th-order
-        // Butterworth low-pass (stage 1 Q 0.5412, stage 2 Q 1.3066); bands 1..15 are two 2-pole band-passes
+        // Two stagger-tuned 2-pole stages per channel: A = stage 1, B = stage 2. Band 0 is a 2-pole
+        // Butterworth low-pass with its second stage parked; bands 1..15 are two 2-pole band-passes
         // with stage Q 7.8, detuned by 1.1808 about the band centre (the Bode/Moog channel filter).
         alignas(16) float anA1[kBands] {}, anA2[kBands] {}, anA3[kBands] {};
         alignas(16) float anB1[kBands] {}, anB2[kBands] {}, anB3[kBands] {};
@@ -177,7 +198,6 @@ class Vocoder final : public PluginBase
         alignas(16) float sm[kBands] {};  // the followers' output after a fixed 2 ms smoothing pole (ripple trim)
         alignas(16) float sm2[kBands] {}; // and a second, faster 1 ms pole: the final band gain is much smoother
         alignas(16) float gain[kBands] {};
-        float envMax = 0;
     };
 
     void setRoute(Route& r, int source);
@@ -188,17 +208,14 @@ class Vocoder final : public PluginBase
     void clearFilters();    // filter and follower state only (the idle path keeps the oscillator phase)
     void renderSpan(uint32_t from, uint32_t to, const float* inL, const float* inR, const float* auxL,
                     const float* auxR, float* outL, float* outR);
-    // Polyphonic voice path (voiceCount_ > 1): a thin wrapper used only then, so renderSpan's compiled body --
-    // and its register allocation -- is exactly the monophonic one when the chord is off.
-    void renderSpanPoly(uint32_t from, uint32_t to, const float* inL, const float* inR, const float* auxL,
-                        const float* auxR, float* outL, float* outR);
-    // Future-mode span renderer (its own compiled body for the same reason as renderSpanPoly).
-    void renderSpanFuture(uint32_t from, uint32_t to, const float* inL, const float* inR, const float* auxL,
-                          const float* auxR, float* outL, float* outR);
-    // Robo mode span renderer (robo.cpp; its own translation unit so its code cannot perturb the
-    // Retro/Future bodies, same discipline as future.cpp).
-    void renderSpanRobo(uint32_t from, uint32_t to, const float* inL, const float* inR, const float* auxL,
-                        const float* auxR, float* outL, float* outR);
+    void fillCarrier(const float* left, const float* right, const float* auxL,
+                     const float* auxR, uint32_t n);
+    void updateDigitalControl();
+    void addStereo(float* left, float* right, uint32_t n);
+    void updateRoboControl();
+    void processRobo(uint32_t n);
+    void fitTract();
+    void switchEngine();
     void processSegment(const float* mod, const float* carrier, float* wet, uint32_t n);
     void updateFutureBankCoefficients(float shift, float spread, float sharp);
     // Per-tick Future/VF11 envelope targets (called from renderSpanFuture at tick boundaries only,
@@ -209,11 +226,9 @@ class Vocoder final : public PluginBase
     // Chord-note update (voices 2..5) at control rate, in its own function so its branches cannot bloat
     // controlTick (measured: inlining it grew controlTick by ~900 bytes and cost ~800 instructions/call).
     __attribute__((noinline)) void updateChordNotes(float basePitch);
-    // The oversampled poly carrier voice, one host frame at a time (kept out of renderSpan's main loop so the
-    // voice loop's registers cannot spill into it: the same separate-function discipline as addHissNoise).
     void updateHissGate();
     void publishLevels();
-    bool quietEnough() const { return bands_.envMax < 1e-5f && hissGate_ == 0.0f; }
+    bool quietEnough() const;
     uint32_t activeVoices() const { return voiceCount_; }
     float valueOf(VocoderParam id) const { return static_cast<float>(value(paramIndex(id))); }
 
@@ -225,14 +240,13 @@ class Vocoder final : public PluginBase
     // Per-sample parameter ramps (output stage) and per-control-tick ramps (bank and voice tuning).
     Ramp mixS_, driveS_, sibS_, gainS_, vlevelS_, balS_;
     Ramp shiftT_, spreadT_, sharpT_, tolT_, attackT_, releaseT_, sibHzT_, cutoffT_, resoT_, toneT_, pitchT_;
+    Ramp delayT_, returnT_;
     Ramp gateT_; // Future per-band noise gate threshold (0..1), control-rate
     // Chord notes 2..5 glide with the same ramp length as the base note (set wherever pitchT_ is lengthed).
     Ramp pitch2T_, pitch3T_, pitch4T_, pitch5T_;
     float lastShift_ = 1e9f, lastSpread_ = 1e9f, lastSharp_ = 1e9f, lastTol_ = 1e9f;
     float lastAttack_ = 1e9f, lastRelease_ = 1e9f, lastSibHz_ = 1e9f, lastCut_ = 1e9f, lastRes_ = 1e9f, lastTone_ = 1e9f;
     float lastPitch_ = 1e9f;
-    float lastGate_ = 1e9f;
-    bool futureBankDirty_ = true; // Future coefficients rebuild when Shift/Spread/Gate change
     float lastPitch2_ = 1e9f, lastPitch3_ = 1e9f, lastPitch4_ = 1e9f, lastPitch5_ = 1e9f;
 
     // Envelope followers, sibilance (the DIRECT high channel) and tone.
@@ -240,8 +254,8 @@ class Vocoder final : public PluginBase
     float smCoef_ = 0.01f;      // the post-follower smoothing pole (fixed 2 ms)
     float sm2Coef_ = 0.02f;     // a second smoothing pole (fixed 1 ms): more ripple trim, negligible cost
     int hissMode_ = 1;          // 0 Buzz, 1 Hiss+Buzz, 2 Hiss (the Moog front-panel HISS/BUZZ mode)
-    int engineMode_ = 0;        // 0 Retro (Bode/Moog analog simulation), 1 Future (digital, Radias/Vocodex-style),
-                                // 2 VF11 (MAM VF-11/PCP330-style 11-band crossover voicing on the Future engine)
+    // Saved Mode values. Classic 16 remains available to existing sessions and presets.
+    int engineMode_ = 2; // 0 Classic, 1 Future, 2 MAM, 3 Robo, 4 Moog 907
     // Hiss/Buzz discriminator and pink-noise generator (Bode 7702): the analyzer's upper bands against all
     // sixteen decide voiced "buzz" (external carrier) vs unvoiced "hiss" (pink noise), which replaces the
     // carrier input of the synthesis VCAs in Hiss+Buzz mode.
@@ -265,6 +279,13 @@ class Vocoder final : public PluginBase
     // when their note differs from the base note (see voiceOn_[1..4]).
     static constexpr uint32_t kVoices = 5;
     float phase_[kVoices] = {};
+    // Free upper register in the modular voice, close unison in Future.
+    float rankPhase_[kVoices] {}, rankStep_[kVoices] {};
+    static constexpr uint32_t kTableSize = 256;
+    float chime_[kTableSize + 1] {}, overtones_[kTableSize + 1] {}, chimeLast_ = 0;
+    float shimmer_ = 0;
+    void generateVoice(uint32_t frames);
+    float ladderBias_ = 0;
     float voiceInc_[kVoices] = {};
     uint32_t voiceOn_[kVoices] = {1, 0, 0, 0, 0}; // per-voice sounding flags (1 = sounding)
     uint32_t voiceCount_ = 1;                     // cached sounding count (voiceFrame's normaliser; control-rate)
@@ -299,9 +320,12 @@ class Vocoder final : public PluginBase
         const float s1 = voiceS_[0], s2 = voiceS_[1], s3 = voiceS_[2], s4 = voiceS_[3];
         const float free4 = (1.0f - a) * (s4 + a * (s3 + a * (s2 + a * s1)));
         float x1 = (x * voiceInGain_ - voiceK_ * free4) * voiceDenom_;
-        // Soft saturation at the ladder input, unity small-signal gain. It rounds the saw's wrap and limits
-        // the resonant peak as an analog ladder's input pair does.
-        x1 = softSat(x1 * 1.30f) * (1.0f / 1.30f) * 1.25f;
+        // The asymmetric term rounds one half-cycle sooner. Keep this
+        // inside the 2x path, with the same small-signal slope at zero.
+        const float rounded = softSat(x1 * 1.30f);
+        // Glass keeps the two separate multiplies of the original ladder.
+        x1 = engineMode_ == 1 && glass_ ? rounded * (1.0f / 1.30f) * 1.25f :
+             (rounded + ladderBias_ * rounded * rounded) * (1.25f / 1.30f);
         float v = (x1 - s1) * a;
         const float y1 = v + s1;
         const float n1 = y1 + v;
@@ -325,7 +349,10 @@ class Vocoder final : public PluginBase
     static constexpr uint32_t kSeg = 16;
     alignas(32) float modBuf_[kSeg] {}, carBuf_[kSeg] {}, wetBuf_[kSeg] {}, sibBuf_[kSeg] {};
     alignas(32) float hissGainBuf_[kSeg] {}; // per-sample Hiss gain for the pink-noise carrier (Balance ramp)
-    alignas(32) float envScratch_[kSeg][kBands] {};
+    // Oscillators finish before either analysis bank starts. Reuse the
+    // same lines for the oversampled mix, then for the band rows.
+    alignas(32) float scratch_[kSeg * kBands] {};
+    float* envRow(uint32_t k) { return scratch_ + k * kBands; }
 
     uint32_t tickCountdown_ = 0;
     std::atomic<uint8_t> levels_[kBands];
@@ -333,40 +360,90 @@ class Vocoder final : public PluginBase
     VocoderScreen screen_{*this};
     // Future-mode per-band storage, kept OUTSIDE Bands at the object's end: enlarging Bands measurably
     // perturbs the Retro path's code generation (+1,100 guest instructions measured for two unused arrays).
-    alignas(16) float fGain_[kBands] {}; // Future synthesis gains (no polarity alternation, no tilt)
+    alignas(16) float fGain_[kBands] {}; // Future synthesis gains (presence weights, no polarity alternation)
     alignas(16) float fGate_[kBands] {}; // Future per-band gains at the last tick (thresholded envelopes)
     alignas(16) float fTgt_[kBands] {};  // Future/VF11 per-tick target gains (tick-aligned: block-split invariant)
     alignas(16) float fCoef_[kBands] {}; // Future per-band gain-pole coefficients for the current tick
-    float futHighsGain_ = 1.0f; // Future DIRECT-highs level, updated once per segment from the band-power ratio
+    float futureQ_ = 1;
+    // The modular bank has a separate high-pass channel above its eight middle bands.
+    SvfTuning topAnalysis_, topSynthesis_;
+    float topPower_ = 0, topVolume_ = 0;
+    SvfState topMod_, topCarrier_;
+    float spectralSide_[kSeg] {};
+    float vowel_[kBands] {}; // slower vowel envelope in Future
+    void processTop(const float* mod, const float* carrier, float* wet, uint32_t n);
+    float futHighsGain_ = 1.0f; // Future DIRECT-highs level, updated once per tick from the band-power ratio
     // VF11 (mode 2) VUD state: white-noise generator feeding the synthesis VCAs when the modulator is
     // unvoiced, plus the per-segment unvoiced amount. Kept at the object end (layout safety, rev 16).
     float vf11CompGain_ = 1.0f;  // VF11 analysis compressor gain (tick-rate, from modulator envelope)
     float vf11NoiseFilt_ = 0.0f;
     uint32_t vf11NoiseState_ = 0x2545F491u;
     float vf11Unvoiced_ = 0.0f;
-    // Future attack/release reuse attCoef_/relCoef_ (power-domain poles are their squares; see future.cpp).
-    // --- Robo mode (mode 3, robo.cpp), kept at the object's end like the Future state above. ---
-    int roboStyle_ = 0;          // 0 Boss (VT-1: fixed pitch + free formant), 1 Lexicon (PCM 41: tight
-                                 // feedback comb + mild pitch offset; the Planet Rock voice)
-    Ramp roboPitchScaleT_;       // control-rate pitch multiplier (robot pitch from Note/Fine/Glide, else 1)
-    float roboPhase_ = 0.0f;     // excitation oscillator phase (Boss); also the comb's write phase (Lexicon)
-    float roboFiltX_[12] = {};   // tone/pink filter state kept by the shared span fill (not used by robo.cpp)
-    float roboEnv_ = 0.0f;       // control-rate modulator level (gate + sleep), smoothed per tick
-    float roboExc_ = 0.0f;       // low-passed white noise for unvoiced Boss segments
-    float roboUnvoiced_ = 0.0f;  // per-tick unvoiced amount (upper-band share), set once per tick
-    uint32_t roboNoiseState_ = 0x9E3779B9u;
-    // Boss formant bank: four resonant 2-pole band-passes (TPT state-variable form) whose gains come
-    // from the 16-band envelope scratch (groups of bands). One shared bank, not per-band.
-    static constexpr uint32_t kRoboFormants = 4;
-    float rbA1_[kRoboFormants] = {}, rbA2_[kRoboFormants] = {}, rbA3_[kRoboFormants] = {};
-    float rbS1_[kRoboFormants] = {}, rbS2_[kRoboFormants] = {};
-    float rbGain_[kRoboFormants] = {}; // per-tick formant gains (from bands_.sm2 groups)
-    alignas(16) float roboHist_[2048] = {}; // Lexicon comb delay history (46 ms at 44.1 kHz); Boss wets
-                                           // the same buffer with silence (idle path friendly).
-    float roboCombA1_ = 0.0f, roboCombA2_ = 0.0f, roboCombA3_ = 0.0f; // comb low-pass coefficients
-    // Lexicon comb state (one-pole low-pass in the feedback loop, like the PCM 41's darkening repeats).
-    float roboCombLp_ = 0.0f, roboCombCoef_ = 0.35f;
-    float roboLastPitch_ = 1e9f; // Robo pitch cache (rebuild guard)
+    float rackBody_ = 0;
+    // Each model scales the common attack and release for its envelope detector.
+    // Switching between banks also switches envelope units and filter topology.
+    uint32_t tail_ = 0;
+    // Modulated side channel. All taps share a ring, with no feedback.
+    Ramp widthS_;
+    float sideLine_[2048] {}, sideBass_ = 0, sideA_ = 0, sideB_ = 0;
+    float sideC_ = 0, sideD_ = 0, ensemble_ = 0;
+    uint32_t sideWrite_ = 0, sideValid_ = 0, sideTail_ = 0;
+    float oscStep_[kVoices] {};
+    float previousWet_ = 0, switchFrom_ = 0, switchFade_ = 0, fadeStep_ = 0;
+    float carrierScale_ = 1, retroBody_ = 0, retroPresence_ = 0;
+    float retroBodyCoef_ = 0, retroPresenceCoef_ = 0, retroNorm_ = 1;
+    float directPower_ = 0;
+    int roboStyle_ = 0;
+    bool circuit_ = false;
+    bool glass_ = false;
+    bool crystal() const { return engineMode_ == 1 && !glass_; }
+    Ramp detailT_;
+    // A slow copy of each envelope separates fresh formants from sustained ones.
+    float detailMemory_[kBands] {}, detailCoef_ = 0;
+    alignas(16) float classicGain_[kBands] {};
+    void updateClassicDetail();
+    // Follow the shape of the word rather than its absolute level. A new
+    // formant gets a short lift, then the sustained vowel returns to its
+    // normal balance. The contrast term is bounded even on a hard attack.
+    float articulate(uint32_t band, float level, float focus)
+    {
+        float& memory = detailMemory_[band];
+        if (!hold_)
+            memory += detailCoef_ * (level - memory);
+        const float onset = std::max(0.0f, level - memory) / (level + memory + 0.0001f);
+        return 1 + detailT_.value() * (focus * (0.62f + 0.85f * onset) - 0.19f);
+    }
+    // The short delay is logically emptied by resetting valid, with no bulk clear in process().
+    static constexpr uint32_t kRing = 4096;
+    float ring_[kRing] {};
+    struct Robot
+    {
+        uint32_t write = 0, valid = 0;
+        float scope[kBands] {}, peak = 0;
+        uint32_t scopeFrames = 0;
+        float tap = 0, damping = 0, bass = 0, inputLow = 0, pulseTail = 0, presence = 0;
+        // Quarter-rate speech analysis. Lattice synthesis runs on a separate variable clock.
+        static constexpr int order = 14;
+        SvfState aa[2];
+        float previous = 0, history[order] {}, correlation[order+1] {};
+        float reflection[order] {}, target[order] {}, memory[order+1] {};
+        float clock = 0, phase = 0, step = 0, increment = 0, pulse = 0;
+        float y0 = 0, y1 = 0, y2 = 0, y3 = 0;
+        float gain = 0, targetGain = 0, unvoiced = 0, high = 0, power = 0;
+        uint32_t decimate = 0, frame = 0;
+    } robot_;
+    SvfTuning antiAlias_[2];
+    float corrCoef_ = 0, combLpCoef_ = 0, combHpCoef_ = 0;
+    float circuitLpCoef_ = 0, circuitHpCoef_ = 0;
+    // Exact, unshifted centres for the current engine and Spread.
+    // Reset and engine switches invalidate the key before the next tick.
+    float bankHz_[kBands] {};
+    struct StereoTargets
+    {
+        float a = 0, b = 0, c = 0, d = 0, space = 0;
+        uint32_t tail = 0;
+    } sideTargets_;
+    bool sideTargetsDirty_ = true;
 };
 
 } // namespace syl

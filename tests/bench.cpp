@@ -56,7 +56,52 @@ int main(int argc, char** argv)
         return 1;
     const auto* factory = static_cast<const clap_plugin_factory_t*>(entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
     const clap_plugin_t* p = factory ? factory->create_plugin(factory, &kHost, "com.hdslave.syllable") : nullptr;
-    if (! p || ! p->init(p) || ! p->activate(p, 44100.0, 1, 64) || ! p->start_processing(p))
+    if (!p || !p->init(p))
+        return 1;
+    if (argc > 3)
+    {
+        const auto* loader = static_cast<const clap_plugin_preset_load_t*>(p->get_extension(p, CLAP_EXT_PRESET_LOAD));
+        if (!loader || !loader->from_location(p, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr, argv[3]))
+            return 1;
+    }
+    bool detailOn = false, sweep = false, cold = false;
+    unsigned spacing = 0;
+    for (int arg = 4; arg < argc; ++arg)
+    {
+        if (!std::strcmp(argv[arg], "--detail"))
+            detailOn = true;
+        else if (!std::strcmp(argv[arg], "--sweep"))
+            sweep = true;
+        else if (!std::strcmp(argv[arg], "--cold"))
+            cold = true;
+        else if (!std::strncmp(argv[arg], "--split=", 8))
+        {
+            const int step = std::atoi(argv[arg] + 8);
+            if (step < 1 || step > 64)
+                return 2;
+            spacing = step;
+        }
+        else
+            return 2;
+    }
+    if (detailOn)
+    {
+        const auto* params = static_cast<const clap_plugin_params_t*>(p->get_extension(p, CLAP_EXT_PARAMS));
+        clap_event_param_value_t detail{};
+        detail.header = {sizeof detail, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0};
+        detail.param_id = 37;
+        detail.note_id = detail.port_index = detail.channel = detail.key = -1;
+        detail.value = 0.75;
+        clap_input_events_t events{&detail, [](const clap_input_events_t*) { return 1u; },
+            [](const clap_input_events_t* list, uint32_t) { return &static_cast<const clap_event_param_value_t*>(list->ctx)->header; }};
+        if (!params)
+            return 1;
+        params->flush(p, &events, nullptr);
+        double value = 0;
+        if (!params->get_value(p, detail.param_id, &value) || value != detail.value)
+            return 1;
+    }
+    if (!p->activate(p, 44100.0, 1, 64) || !p->start_processing(p))
         return 1;
 
     alignas(16) float inL[64], inR[64], auxL[64], auxR[64], outL[64], outR[64];
@@ -86,9 +131,39 @@ int main(int argc, char** argv)
     pr.audio_outputs = outputs;
     pr.audio_outputs_count = 1;
 
+    // Re-send the current Mix to force short spans without changing the patch.
+    // Alternately, sweep Shift with live note changes at offset 7.
+    struct Events
+    {
+        clap_event_param_value_t values[64]{};
+        uint32_t count = 0;
+        void append(uint32_t at, clap_id id, double value)
+        {
+            auto& e = values[count++];
+            e.header = {sizeof e, at, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0};
+            e.note_id = e.port_index = e.channel = e.key = -1;
+            e.param_id = id;
+            e.value = value;
+        }
+    } queue;
+    clap_input_events_t events{&queue,
+        [](const clap_input_events_t* in) { return static_cast<const Events*>(in->ctx)->count; },
+        [](const clap_input_events_t* in, uint32_t i) {
+            return &static_cast<const Events*>(in->ctx)->values[i].header;
+        }};
+    if (spacing)
+    {
+        const auto* params = static_cast<const clap_plugin_params_t*>(p->get_extension(p, CLAP_EXT_PARAMS));
+        double mix = 0;
+        if (sweep || !params || !params->get_value(p, 6, &mix))
+            return 2;
+        for (unsigned at = 0; at < 64; at += spacing)
+            queue.append(at, 6, mix);
+    }
+    uint64_t hash = 14695981039346656037ull;
     // warm up (filters, followers and coefficients settled), then count
     uint64_t frame = 0;
-    for (int warm = 0; warm < 96; ++warm)
+    for (int warm = 0; warm < (cold ? 0 : 96); ++warm)
     {
         for (int i = 0; i < 64; ++i, ++frame)
         {
@@ -108,15 +183,35 @@ int main(int argc, char** argv)
             auxL[i] = auxR[i] = 0.0f;
         }
         pr.steady_time = static_cast<int64_t>(frame - 64);
+        if (sweep)
+        {
+            queue.count = 0;
+            if ((b % 32) == 16)
+            {
+                queue.append(7, 3, (b & 32) ? -7.0 : 8.0);
+                queue.append(7, 13, (b & 32) ? 38 : 49);
+            }
+        }
+        pr.in_events = queue.count ? &events : nullptr;
         bench_begin();
-        p->process(p, &pr);
+        const auto status = p->process(p, &pr);
         bench_end();
+        if (status == CLAP_PROCESS_ERROR)
+            return 1;
+        // Compare the stereo float bits, including signed zero, outside the timing markers.
+        for (const float* channel : outPtrs)
+            for (int i = 0; i < 64; ++i)
+            {
+                uint32_t bits;
+                std::memcpy(&bits, channel + i, sizeof bits);
+                hash = (hash ^ bits) * 1099511628211ull;
+            }
     }
     p->stop_processing(p);
     p->deactivate(p);
     p->destroy(p);
     entry->deinit();
     dlclose(lib);
-    std::printf("bench done: %d blocks\n", blocks);
+    std::printf("bench done: %d blocks, stereo %016llx\n", blocks, static_cast<unsigned long long>(hash));
     return 0;
 }
