@@ -74,7 +74,7 @@ const uint32_t kVocoderPresetCount = sizeof kVocoderPresets / sizeof kVocoderPre
 namespace
 {
 const clap_preset_discovery_provider_descriptor_t kProvider = {CLAP_VERSION_INIT, "com.hdslave.syllable-presets",
-                                                               "Syllable presets", "hdslave"};
+                                                               kDisplayName, "hdslave"};
 
 struct Provider
 {
@@ -85,7 +85,7 @@ struct Provider
 bool providerInit(const clap_preset_discovery_provider_t* p)
 {
     const auto* indexer = static_cast<Provider*>(p->provider_data)->indexer;
-    const clap_preset_discovery_location_t location = {CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT, "Syllable",
+    const clap_preset_discovery_location_t location = {CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT, kDisplayName,
                                                        CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr};
     return indexer->declare_location(indexer, &location);
 }

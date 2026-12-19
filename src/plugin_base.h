@@ -84,6 +84,9 @@ class PluginBase
     // Parameters by index into the table. Any thread.
     double value(uint32_t index) const { return values_[index].load(std::memory_order_relaxed); }
     const ParamInfo& param(uint32_t index) const { return def_.params[index]; }
+    const RemotePage& page(uint32_t index) const { return def_.pages[index]; }
+    // A screen can bind one bank for as long as it is open. Main thread only.
+    void setScreenBank(const RemotePage* bank, clap_id id = CLAP_INVALID_ID);
     int indexOf(clap_id id) const;
 
     // An edit made on the plug-in's own screen [main]. Wrap a drag in begin ... end so the host records one gesture.
@@ -131,6 +134,8 @@ class PluginBase
     bool active_ = false; // between activate and deactivate [main]
 
   private:
+    const RemotePage* screenBank_ = nullptr;
+    clap_id screenPageId_ = CLAP_INVALID_ID;
     void syncParams();                                    // [audio] picks up values the main thread set
     bool sendScreenEdits(const clap_output_events_t* out); // [audio] reports the screen's edits; false if refused
     void setFromHost(uint32_t index, double value);

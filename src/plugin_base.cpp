@@ -24,6 +24,23 @@ PluginBase::PluginBase(const clap_host_t* host, const PluginDef& def) : host_(ho
     installGlue(plugin_);
 }
 
+void PluginBase::setScreenBank(const RemotePage* bank, clap_id id)
+{
+    if (bank == screenBank_ || !host_->get_extension)
+        return;
+    auto remote = [&](const char* name) {
+        return static_cast<const clap_host_remote_controls_t*>(host_->get_extension(host_, name));
+    };
+    const auto* h = remote(CLAP_EXT_REMOTE_CONTROLS);
+    if (!h)
+        h = remote(CLAP_EXT_REMOTE_CONTROLS_COMPAT);
+    if (!h || !h->changed)
+        return; // Hosts that cannot refresh keep the original pages.
+    screenBank_ = bank;
+    screenPageId_ = id;
+    h->changed(host_);
+}
+
 int PluginBase::indexOf(clap_id id) const
 {
     // Syllable has contiguous IDs starting at one. Validate the mapping
@@ -49,7 +66,12 @@ double PluginBase::clamp(uint32_t index, double v) const
 void PluginBase::setFromHost(uint32_t index, double v)
 {
     v = clamp(index, v);
+    // An encoder can move while the audio meters are stationary. Compare to
+    // the displayed value, including any screen edit still awaiting sync.
+    const bool repaint = screenOpen_.load(std::memory_order_relaxed) && value(index) != v;
     values_[index].store(v, std::memory_order_relaxed);
+    if (repaint)
+        screenChanged();
     if (applied_[index] != v)
     {
         applied_[index] = v;
@@ -390,15 +412,15 @@ struct Glue
     static bool stateLoad(const clap_plugin_t* p, const clap_istream_t* st) { return self(p).loadState(st); }
 
     // clap.remote-controls
-    static uint32_t pageCount(const clap_plugin_t* p) { return self(p).def_.pageCount; }
+    static uint32_t pageCount(const clap_plugin_t* p) { return self(p).screenBank_ ? 1u : self(p).def_.pageCount; }
     static bool page(const clap_plugin_t* p, uint32_t index, clap_remote_controls_page_t* out)
     {
         const auto& s = self(p);
-        if (index >= s.def_.pageCount)
+        if (index >= pageCount(p))
             return false;
-        const RemotePage& page = s.def_.pages[index];
+        const RemotePage& page = s.screenBank_ ? *s.screenBank_ : s.def_.pages[index];
         *out = {};
-        out->page_id = index;
+        out->page_id = s.screenBank_ ? s.screenPageId_ : index;
         std::snprintf(out->page_name, sizeof out->page_name, "%s", page.name);
         for (uint32_t k = 0; k < CLAP_REMOTE_CONTROLS_COUNT; ++k)
             out->param_ids[k] = page.params[k];

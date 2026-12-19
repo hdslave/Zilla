@@ -39,11 +39,15 @@ void requestRedraw(const void*)
     gRedraws.fetch_add(1, std::memory_order_relaxed);
 }
 void noop(const clap_host_t*) {}
+int remoteChanges = 0;
+const clap_host_remote_controls_t kRemoteHost{[](const clap_host_t*) { ++remoteChanges; }, nullptr};
 const sixteen_host_screen_t kHostScreen{sizeof(sixteen_host_screen_t), SIXTEEN_SCREEN_VERSION, requestRedraw};
 const void* getExtension(const clap_host_t*, const char* id)
 {
     if (! std::strcmp(id, SIXTEEN_EXT_SCREEN_HOST))
         return &kHostScreen;
+    if (!std::strcmp(id, CLAP_EXT_REMOTE_CONTROLS))
+        return &kRemoteHost;
     return nullptr;
 }
 const clap_host_t kHost{CLAP_VERSION_INIT, nullptr, "syllable-test", "test", "", "1", getExtension, noop, noop, noop};
@@ -987,6 +991,35 @@ void testRouting()
     const Run oneIn = render(one, sc2);
     check(peakOf(oneIn) > 0.005, "renders with a single input port");
     one.deactivate();
+
+    // Simulate two panned sends on a single host port. Flip both channels and source
+    // selections together. No internal oscillator setting may reach the output.
+    auto splitRun = [&](bool reverse, int note, int mute) {
+        Instance two;
+        two.set(1, reverse ? 2 : 1);
+        two.set(2, reverse ? 2 : 3);
+        two.set(13, note);
+        two.set(10, 0); // isolate the carrier from direct consonants and unvoiced noise
+        two.set(23, 0);
+        two.activate();
+        Spec split;
+        split.frames = 11025;
+        split.aux = false;
+        split.sig = [&](uint64_t frame, int ch, int port) {
+            const int track = ch ^ int(reverse);
+            return track == mute ? 0.f : sig(frame, track, port);
+        };
+        return render(two, split);
+    };
+    const Run stereo = splitRun(false, 45, -1);
+    check(peakOf(stereo) > .001, "two-track SEND FX signal reaches output");
+    Run reversed = splitRun(true, 45, -1);
+    // Each output blends against its own dry input, including rounding at 100% Mix.
+    std::swap(reversed.l, reversed.r);
+    check(maxDiff(stereo, reversed) == 0, "swapped tracks with swapped inputs follow the same wet path");
+    check(maxDiff(stereo, splitRun(false, 72, -1)) == 0, "external carrier ignores synth tuning");
+    check(peakOf(splitRun(false, 45, 0)) < .00001 && peakOf(splitRun(false, 45, 1)) < .00001,
+          "both modulator and external carrier are needed for voiced output");
 }
 
 void testVoicePitch()
@@ -1818,14 +1851,112 @@ void testScreen()
     gRedraws.store(0);
     render(in, sc);
     check(gRedraws.load() > 0, "audio asks for redraws while the page is open");
-    check(screenDirtyOk(in, sf, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects) && n >= 1, "band meter render reports dirty rects");
+    check(screenDirtyOk(in, sf, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects) && n == 1 &&
+          rects[0].y + rects[0].height <= 50 && rects[0].width * rects[0].height < 10000,
+          "audio alone repaints only the meter glass in the header");
+    auto checkIncremental = [&]() {
+        Surface reference(sf.w, sf.h);
+        check(screenDirtyOk(in, reference, true, 1, n, rects) && reference.px == sf.px,
+              "incremental paint matches a clean full render");
+    };
+    checkIncremental();
     writePpm(std::string(outDir) + "/screen-playing.ppm", sf);
-
-    // Touch in the response pad (the point the conformance kit's screen test uses).
+    auto tap = [&](int x, int y) {
+        check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, x, y), "panel tap begins");
+        check(in.screen->touch(in.p, SIXTEEN_TOUCH_UP, x, y), "panel tap ends");
+        check(screenDirtyOk(in, sf, false, 1, n, rects) && n == 1, "changed panels fit one dirty rectangle");
+        checkIncremental();
+    };
+    auto expectBank = [&](std::initializer_list<unsigned> ids) {
+        clap_remote_controls_page_t page{};
+        check(in.pages->count(in.p) == 1 && in.pages->get(in.p, 0, &page) &&
+              !in.pages->get(in.p, 1, &page), "open editor owns one bank");
+        check(std::equal(ids.begin(), ids.end(), page.param_ids), "encoder order agrees with display");
+    };
+    const auto beforeBrowse = in.saveState();
+    expectBank({3, 5, 7, 8, 37, 6});
+    // Probe opposite edges of every 108 x 47 target, including the space
+    // formerly occupied by the spectrum. Three pixels separate neighbours.
+    for (int side : {0, 1})
+    {
+        const auto bankTap = [&](int i) { tap(3 + 111 * i + 107 * side, 103 + 46 * side); };
+        bankTap(1);
+        expectBank({1, 2, 3, 4, 5, 6});
+        bankTap(2);
+        expectBank({7, 8, 9, 10, 11, 23});
+        bankTap(3);
+        expectBank({12, 13, 14, 15, 16, 17});
+        bankTap(4);
+        expectBank({18, 19, 20, 21, 22, 24});
+        bankTap(5);
+        expectBank({25, 26, 27, 28, 36, 37});
+        bankTap(6);
+        expectBank({30, 29, 31, 32, 33, 34, 35});
+        bankTap(0);
+        expectBank({3, 5, 7, 8, 37, 6});
+    }
+    check(!in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, 112, 125), "bank gutter does not select a neighbour");
+    tap(148, 3);
+    expectBank({13, 25, 26, 27, 28, 12});
+    tap(263, 49);
+    expectBank({3, 5, 7, 8, 37, 6});
+    check(in.saveState() == beforeBrowse, "bank navigation leaves every saved byte untouched");
+    const int centre[] = {48, 184, 321, 458, 595, 732};
+    const int ids[] = {3, 5, 7, 8, 37, 6};
+    for (int i = 0; i < 6; ++i)
+    {
+        const int id = ids[i], x = centre[i], y = i == 5 ? 237 : 190;
+        const double old = in.value(id);
+        check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, x, 212) && in.value(id) == old, "dial grabs without a jump");
+        check(in.screen->touch(in.p, SIXTEEN_TOUCH_MOVE, 399, y) &&
+              in.screen->touch(in.p, SIXTEEN_TOUCH_UP, 399, y) && in.value(id) != old, "dial keeps its initial column");
+        check(screenDirtyOk(in, sf, false, 8, n, rects) && n == 1 && rects[0].width < 140,
+              "one dial repaints only its own column");
+        checkIncremental();
+        gRedraws.store(0);
+        in.set(id, old);
+        check(gRedraws.load() > 0, "host knob requests a repaint even with stationary meters");
+        check(screenDirtyOk(in, sf, false, 8, n, rects) && n == 1, "host turn repaints a dial");
+        checkIncremental();
+    }
+    tap(344, 75);
+    expectBank({1, 2, 24, 29, 18, 6});
+    tap(290, 173);
+    check(in.value(1) == 1 && in.value(2) == 3, "send split chooses L speech and R carrier");
+    writePpm(std::string(outDir) + "/screen-split.ppm", sf);
+    tap(480, 173);
+    check(in.value(1) == 2 && in.value(2) == 2, "swap reverses both sides");
+    tap(86, 173);
+    check(in.value(1) == 2 && in.value(2) == 0, "synth on preserves speech");
+    tap(86, 173);
+    check(in.value(1) == 2 && in.value(2) == 2, "synth off restores the previous external carrier");
+    auto route = [&](int source, int carrier) {
+        const auto before = sf.px;
+        in.set(1, source);
+        in.set(2, carrier);
+        check(screenDirtyOk(in, sf, false, 8, n, rects) && n > 0 && sf.px != before,
+              "channel readouts and Keys availability update without audio");
+        for (const auto& r : rects)
+            check(r.height <= 85, "source update does not repaint a full view");
+        checkIncremental();
+    };
+    route(1, 4);
+    route(3, 4);
+    writePpm(std::string(outDir) + "/screen-aux.ppm", sf);
+    route(0, 0);
+    check(in.saveState() == beforeBrowse, "send setup preserves synth notes and tone");
+    in.set(6, .42);
+    check(screenDirtyOk(in, sf, false, 8, n, rects) && n > 0, "host Mix update clears Wet Only");
+    checkIncremental();
+    tap(667, 173);
+    check(in.saveState() == beforeBrowse, "Wet Only restores Mix without resetting the patch");
+    tap(211, 76);
+    expectBank({3, 5, 7, 8, 37, 6});
+    // The right pad edits both response times.
     const double a0 = in.value(7), r0 = in.value(8);
-    check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, 195, 213), "touch down in the response pad is consumed");
-    check(in.screen->touch(in.p, SIXTEEN_TOUCH_MOVE, 230, 190), "touch move consumed");
-    check(in.screen->touch(in.p, SIXTEEN_TOUCH_UP, 230, 190), "touch up consumed");
+    check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, 566, 213), "touch down in the response pad is consumed");
+    check(in.screen->touch(in.p, SIXTEEN_TOUCH_MOVE, 610, 190), "touch move consumed");
+    check(in.screen->touch(in.p, SIXTEEN_TOUCH_UP, 610, 190), "touch up consumed");
     check(in.value(7) != a0 && in.value(8) != r0, "pad drag edits Attack and Release");
     check(! in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, 0, 0), "corner touch is not consumed");
     check(screenDirtyOk(in, sf, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects) && n >= 1, "pad render reports dirty rects");
@@ -1836,34 +1967,91 @@ void testScreen()
     check(in.screen->selector_push(in.p) && std::fabs(in.value(9) - (h0 > 0.5 ? 0.0 : 1.0)) < 1e-9, "selector push toggles Hold");
     check(screenDirtyOk(in, sf, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects), "selector push repaints");
     writePpm(std::string(outDir) + "/screen-edited.ppm", sf);
-    auto tap = [&](int x, int y) {
-        check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, x, y), "panel tap begins");
-        check(in.screen->touch(in.p, SIXTEEN_TOUCH_UP, x, y), "panel tap ends");
-        check(screenDirtyOk(in, sf, false, 1, n, rects) && n == 1, "changed panels fit one dirty rectangle");
-    };
+    const auto initial = in.saveState();
+    tap(224, 24);
+    writePpm(std::string(outDir) + "/screen-keys.ppm", sf);
+    expectBank({13, 25, 26, 27, 28, 12});
+    tap(279, 125);
+    check(in.saveState() == initial, "opening Keys and targeting an extra voice leaves sound intact");
+    tap(88, 161);
+    check(in.value(25) == 37 && in.value(13) == 45, "black key adds C sharp to the second slot");
+    for (int x : {24, 88, 135, 292, 500, 642})
+    {
+        const int phase = x == 24 ? SIXTEEN_TOUCH_DOWN : x == 642 ? SIXTEEN_TOUCH_UP : SIXTEEN_TOUCH_MOVE;
+        check(in.screen->touch(in.p, phase, x, 160), "slide across adjacent white and black keys");
+        check(screenDirtyOk(in, sf, false, 2, n, rects), "key movement stays inside its reported areas");
+        checkIncremental();
+    }
+    check(in.value(25) == 48 && in.value(13) == 45, "slide ends on C3 without retuning the first slot");
+    tap(716, 196);
+    check(in.value(25) == 0, "OFF removes only the selected extra note");
+    tap(165, 125);
+    tap(720, 125);
+    check(in.saveState() == initial, "octave paging changes only the keyboard view");
+    tap(39, 203);
+    check(in.value(13) == 48, "root C3 on the next keyboard page");
+    tap(34, 124);
+    tap(533, 205);
+    check(in.value(13) == 45, "restore A2");
+    tap(224, 24);
+    tap(334, 73);
+    tap(690, 122);
+    writePpm(std::string(outDir) + "/screen-carrier.ppm", sf);
+    tap(111, 221);
+    check(in.value(2) == 3, "carrier picker selects In R");
+    tap(150, 123);
+    tap(102, 185);
+    check(in.value(1) == 1 && in.value(2) == 3, "modulator picker selects In L independently");
+    tap(150, 123);
+    tap(373, 260);
+    check(in.value(1) == 1, "cancel preserves routing");
+    tap(150, 123);
+    tap(102, 145);
+    tap(690, 122);
+    tap(98, 261);
+    check(in.saveState() == initial, "recall main stereo input and internal carrier");
+    tap(217, 73);
+    tap(680, 255);
+    check(in.value(6) > 0.45 && in.value(6) < 0.55 && in.value(37) == 0, "Mix uses the rightmost slider");
+    tap(526, 255);
+    check(in.value(37) > 0.70 && in.value(37) < 0.80, "Detail uses the Detail slider");
+    const double attack = in.value(7), release = in.value(8), detail = in.value(37);
     tap(695, 24);
     check(in.value(30) == 3, "Robo tab");
+    in.set(2, 6);
+    check(screenDirtyOk(in, sf, false, 1, n, rects) && n == 0, "Robo has no active carrier");
+    checkIncremental();
+    expectBank({3, 5, 13, 19, 37, 6});
+    tap(583, 179);
+    check(in.value(13) == 60 && in.value(19) > 0.4 && in.value(19) < 0.6 &&
+          in.value(7) == attack && in.value(8) == release, "Boss edits Note and Drive, preserving response");
     tap(703, 81);
     check(in.value(31) == 1, "Lexicon switch");
-    tap(701, 209);
-    check(in.value(35) == 1 && in.value(33) == 6.8 && in.value(34) == 0.89,
-          "Circuit button leaves Delay and Return in place");
-    tap(701, 209);
+    expectBank({33, 34, 20, 19, 32, 6});
+    tap(495, 253);
+    check(in.value(35) == 1 && in.value(33) == 6.8 && in.value(34) == 0.89 && in.value(37) == detail,
+          "Circuit button leaves Delay, Return and Detail in place");
+    tap(495, 253);
     check(in.value(35) == 0, "Planet button restores the default voice");
-    tap(105, 105);
+    tap(98, 158);
     check(in.value(33) > 7 && in.value(33) < 9 && in.value(3) == sh0 + 1 && in.value(11) == 0.52,
           "Lexicon pad controls delay independently of Shift and split frequency");
-    tap(702, 253);
+    tap(332, 253);
     check(in.value(32) > 0.5, "touch Width");
-    tap(481, 253);
+    tap(86, 253);
     check(in.value(9) == h0, "touch Hold");
     tap(286, 24);
-    check(in.value(30) == 2, "return to Retro MAM");
+    check(in.value(30) == 2 && in.value(2) == 6, "return to Retro MAM reveals the saved carrier");
     const auto oldPitch = in.value(13);
     tap(695, 80);
     check(in.value(30) == 4 && in.value(13) == oldPitch, "Moog 907 changes banks without changing Note");
     tap(493, 22);
     check(in.value(30) == 1, "Future tab");
+    expectBank({3, 5, 32, 37, 8, 6});
+    tap(611, 179);
+    check(in.value(32) > .5 && in.value(37) > .4 && in.value(37) < .6 &&
+          in.value(7) == attack && in.value(8) == release, "Future pad changes Width and Detail only");
+    in.set(37, detail);
     tap(511, 80);
     check(in.value(36) == 1 && in.value(13) == oldPitch, "Glass keeps the current note");
     tap(695, 80);
@@ -1872,8 +2060,46 @@ void testScreen()
     check(in.value(30) == 4, "Retro remembers 907 during a visit to Future");
     tap(511, 80);
     check(in.value(30) == 2, "VF-11 toggle");
+    check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, 681, 255) &&
+          in.screen->touch(in.p, SIXTEEN_TOUCH_MOVE, 779, 252) &&
+          in.screen->touch(in.p, SIXTEEN_TOUCH_UP, 779, 252) &&
+          in.value(6) == 1 && in.value(37) == detail, "Mix keeps its drag across other controls");
+
+    tap(77, 76);
+    // Exercise rising and falling tips, the mirrored scope, and successive
+    // updates within a single segment. Keep the incremental surface intact.
+    for (int mode : {2, 4, 0, 1, 3})
+    {
+        in.set(30, mode);
+        in.set(9, 0);
+        in.set(2, 0);
+        in.set(31, 0);
+        for (int frame = 0; frame < 8; ++frame)
+        {
+            Spec step;
+            step.frames = 256;
+            step.sig = [frame](uint64_t i, int, int) {
+                return float((frame % 3 == 0 ? 0.04 : 0.34) * std::sin((frame * 256 + i) * (0.027 + frame * 0.0061)));
+            };
+            render(in, step);
+            check(screenDirtyOk(in, sf, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects), "meter paints within its clip");
+            checkIncremental();
+        }
+    }
+    Surface small(480, 180);
+    in.screen->on_open(in.p, small.w, small.h);
+    check(screenDirtyOk(in, small, true, 1, n, rects), "compact panel respects stride and bounds");
+    writePpm(std::string(outDir) + "/screen-compact.ppm", small);
+    check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, 298, 15) &&
+          in.screen->touch(in.p, SIXTEEN_TOUCH_UP, 298, 15) && in.value(30) == 1 &&
+          screenDirtyOk(in, small, false, 1, n, rects) && n == 1, "compact Future tab and repaint");
+    check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, 477, 95) &&
+          in.screen->touch(in.p, SIXTEEN_TOUCH_UP, 477, 95) &&
+          screenDirtyOk(in, small, false, 1, n, rects) && n == 1, "compact bank reaches right edge");
+    expectBank({30, 29, 31, 32, 33, 34, 35});
     in.screen->on_close(in.p);
 
+    check(remoteChanges > 12 && in.pages->count(in.p) == 6, "close restores six normal pages");
     // Version 1: a fresh forced render paints the whole 780 x 285 canvas and false means unchanged.
     Instance v1;
     v1.activate();
@@ -1887,9 +2113,41 @@ void testScreen()
             opaque = sf1.px[static_cast<size_t>(y) * sf1.stride + x] != Surface::kCanary;
     check(opaque, "v1 forced render paints the whole canvas");
     check(! v1.screenV1->render(v1.p, &s1, false), "v1 idle frame returns false");
+    uint32_t encoders[6];
+    char title[SIXTEEN_SCREEN_V1_TAB_NAME_SIZE];
+    check(v1.screenV1->knobs && v1.screenV1->knobs(v1.p, encoders, title) &&
+          encoders[0] == 3 && encoders[5] == 6 && !std::strcmp(title, "Retro"), "v1 encoder map");
     v1.screenV1->on_close(v1.p);
+    check(!v1.screenV1->knobs(v1.p, encoders, title), "v1 releases the encoder bank on close");
     v1.deactivate();
     in.deactivate();
+
+    // A remote model change while a finger is down must close both old gestures
+    // without writing to the replacement axes, even if no UP will arrive.
+    Instance interrupted;
+    auto* screen = interrupted.screen;
+    auto* plugin = interrupted.p;
+    screen->on_open(plugin, 780, 285);
+    check(screen->touch(plugin, SIXTEEN_TOUCH_DOWN, 202, 72) &&
+          screen->touch(plugin, SIXTEEN_TOUCH_UP, 202, 72) &&
+          screen->touch(plugin, SIXTEEN_TOUCH_DOWN, 555, 205), "grab Retro response");
+    interrupted.set(30, 1);
+    check(screen->touch(plugin, SIXTEEN_TOUCH_MOVE, 650, 158) &&
+          interrupted.value(32) == 0 && interrupted.value(37) == 0, "model switch never writes new axes");
+    OutEvents ends;
+    interrupted.params->flush(plugin, nullptr, &ends.list);
+    auto ended = [&](clap_id id) {
+        return std::count_if(ends.sigs.begin(), ends.sigs.end(), [id](const auto& event) {
+            return event.type == CLAP_EVENT_PARAM_GESTURE_END && event.id == id;
+        }) == 1;
+    };
+    check(ended(7) && ended(8), "both pad gestures end on a bank change");
+    check(screen->touch(plugin, SIXTEEN_TOUCH_DOWN, 67, 72) &&
+          screen->touch(plugin, SIXTEEN_TOUCH_UP, 67, 72) &&
+          screen->touch(plugin, SIXTEEN_TOUCH_DOWN, 320, 205), "grab Future Width dial");
+    screen->on_close(plugin);
+    interrupted.params->flush(plugin, nullptr, &ends.list);
+    check(ended(32), "closing the screen ends the dial gesture");
 }
 
 void testFormants()
@@ -2578,6 +2836,7 @@ int main(int argc, char** argv)
     check(gFactory != nullptr, "plugin factory");
     check(gFactory->get_plugin_count(gFactory) == 1, "one plug-in");
     const clap_plugin_descriptor_t* d = gFactory->get_plugin_descriptor(gFactory, 0);
+    check(std::strcmp(d->id, "com.hdslave.syllable") == 0, "retain the saved project ID");
     std::printf("plug-in: %s (%s) %s\n", d->name, d->id, d->version);
 
     testMeta();

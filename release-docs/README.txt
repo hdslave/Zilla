@@ -1,10 +1,49 @@
-hdslave Syllable 0.4.5
-======================
+hdslave Zilla 0.4.5
+===================
+
+Formerly Syllable. Keep the file name Syllable.clap for saved projects.
+This panel uses the same sound and presets as the 0.4.5 sound lock.
+The panel lights are amber in Retro, cyan in Future and orange in Robo.
+Load Short Circuit and open XY Pads to play the delay. The left pad
+controls time and return. The right pad controls tone and drive.
 
 Send line-level speech to a THRU track. For a preamp on the left input,
 use LINE IN L and Mod src In L. Leave Carrier on Voice. For a synth on
 the right and speech on the left of a stereo input, load Send Split.
 Keep Mix fully wet. Track Carrier needs a host that routes the aux input.
+
+Knobs
+  The meter beside ZILLA stays visible on all pages. It takes up the
+  Keys space too when the current voice has no playable keyboard.
+  Expand Zilla to line up all six dials with the Classic encoder strip.
+  Turn a knob or drag its dial up or down. Live follows the current
+  voice. The other six buttons select the encoder pages listed below.
+  The compact chain keeps knob 6 for the host's slot mix.
+
+Routing
+  Tap Modulator or Carrier to pick an input. Use knobs 1 and 2 in
+  Retro and Future. Cancel or press the selector to exit the picker.
+  A checkmark shows the current source. Underlined L and R show the
+  channels each row uses. Tap the row to select it.
+  Synth On uses the stored chord. Tap to switch to the previous external
+  carrier (initially In R). Tap Synth Off to bring back the chord.
+  Robo uses only the modulator. Its carrier is shown as Off.
+
+Two tracks on DriftOS
+  Put Zilla on a SEND FX slot. Send both tracks to that same slot.
+  Pan the modulator track hard left and the carrier track hard right.
+  Choose Retro or Future. Tap Routing, Send Split, then Wet Only.
+  Send Split sets just the two inputs. Wet Only sets Mix to 100%.
+  Swap L/R reverses the sides. The mixer's pan also affects dry audio.
+  Zilla sees the channels on the bus. Set track assignments in DriftOS.
+  Aux receives silence in DriftOS. Use it on hosts with a second input.
+
+Keys
+  Tap Keys beside Zilla. For an internal carrier, pick one of the five
+  voice slots above the keys. Tap a + slot and play to add a note. Slide
+  for pitch changes. Off removes the selected extra note. Oct changes
+  the visible octave without changing pitch. Boss has one pulse pitch.
+  Tap Back to return. Lexicon and external carriers have no keyboard.
 
 Retro
   Start with VF11 Eleven. Speak rhythmically over the A2 saw. Tap Moog 907
@@ -15,12 +54,13 @@ Retro
 
 Future
   Glass Choir recalls the 0.3.1 voice. Crystal Choir recalls the 0.4.0
-  sound formerly named Glass Choir. Tap GLASS or CRYSTAL above the meters
+  sound formerly named Glass Choir. Tap GLASS or CRYSTAL in row two
   to change the sound without changing the chord or width.
 
 Detail
-  Turn Chord knob 6 to 75% for clearer vowel attacks and a softer Boss
-  pulse. Crystal adds moving overtones. Both Lexicon voices bypass Detail.
+  Drag Detail or turn Chord knob 6. Try 75% for clearer vowel attacks
+  and a softer Boss pulse. Crystal adds moving overtones. Both Lexicon
+  voices bypass Detail.
   All presets start at 0% for the original sounds.
 
 Robo
@@ -28,14 +68,21 @@ Robo
   formants. Lexicon uses just your speech and a ringing short delay.
   Planet Rock keeps the 0.3.0 sound at 6.8 ms with 89% return.
   Short Circuit recalls the 0.2.0 demo at 7.06 ms with 85.4% return.
-  Tap PLANET or CIRCUIT below the meters to switch just the delay voice.
+  Tap PLANET or CIRCUIT on XY Pads to switch just the delay voice.
 
-Touch
-  Choose a mode at the top. Retro and Robo have two choices above the
-  meters. The two pads control Shift and Sharp, then Attack and Release.
-  Turn the selector for Shift. Push it or tap Hold to sustain. Drag Width
-  below the meters. In Lexicon the pads control Delay and Return, then
-  Tone and Drive. The selector tunes Delay. Hold loops a single cycle.
+XY Pads
+  Knobs 1 and 2 follow the left pad. Knobs 3 and 4 follow the right.
+  Move right for more X and up for more Y. Knob 6 always controls Mix.
+
+  Voice      Left X / Y        Right X / Y        Knob 5
+  Retro      Shift / Sharp     Attack / Release   Detail
+  Future     Shift / Sharp     Width / Detail     Release
+  Boss       Shift / Sharp     Note / Drive       Detail
+  Lexicon    Delay / Return    Tone / Drive       Width
+
+  Turn the selector for Shift or Lexicon Delay. Push or tap Hold to
+  sustain. Future has Attack and Release below the pads. Boss has C4
+  in the middle of the right pad. Lexicon offers Planet or Circuit.
 
 Encoder pages
   Vocoder   Mod src, Carrier, Shift, Spread, Sharp, Mix

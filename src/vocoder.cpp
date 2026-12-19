@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //
-// Syllable: a vintage-style vocoder effect. The DSP lives in Vocoder::renderSpan / processSegment; the CLAP glue
+// Zilla is the display name. Projects still load Syllable.clap by its original ID.
+// The DSP lives in Vocoder::renderSpan / processSegment. The CLAP glue
 // is the sp16plugins template's, shared by plugin_base.cpp.
 //
 // Signal flow (every stage runs frame by frame, so block splits do not change the result):
@@ -300,7 +301,7 @@ const char* const kVocoderFeatures[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_P
 const clap_plugin_descriptor_t kVocoderDescriptor = {
     CLAP_VERSION_INIT,
     "com.hdslave.syllable",
-    "Syllable",
+    kDisplayName,
     "hdslave",
     "",
     "",
@@ -2061,23 +2062,35 @@ void Vocoder::publishLevels()
     if (!screenOpen_.load(std::memory_order_relaxed))
         return;
     bool changed = false;
-    for (uint32_t i = 0; i < kBands; ++i)
-    {
-        const float level = engineMode_ == 3 ? robot_.scope[i] * 2.0f :
-            (engineMode_ == 0 ? bands_.sm2[i] * (i ? retroNorm_ : 1.0f) * 7.0f :
-             engineMode_ == 4 && i == 9 ? topVolume_ * 7.0f : fGate_[i] * (i ? 7.0f / futureQ_ : 7.0f));
-        float d = __builtin_sqrtf(level);
-        if (! (d >= 0.0f))
-            d = 0.0f;
-        if (d > 1.0f)
-            d = 1.0f;
-        const uint8_t lv = static_cast<uint8_t>(d * 255.0f + 0.5f);
-        if (lv != shownLevels_[i])
+    // Dispatch once for all sixteen meter taps. Preserve the exact
+    // multiplication order before the square root and byte conversion.
+    auto publish = [&](auto levelAt) {
+        for (uint32_t i = 0; i < kBands; ++i)
         {
-            shownLevels_[i] = lv;
-            levels_[i].store(lv, std::memory_order_relaxed);
-            changed = true;
+            float d = __builtin_sqrtf(levelAt(i));
+            if (!(d >= 0.0f))
+                d = 0.0f;
+            if (d > 1.0f)
+                d = 1.0f;
+            const uint8_t lv = static_cast<uint8_t>(d * 255.0f + 0.5f);
+            if (lv != shownLevels_[i])
+            {
+                shownLevels_[i] = lv;
+                levels_[i].store(lv, std::memory_order_relaxed);
+                changed = true;
+            }
         }
+    };
+    if (engineMode_ == 3)
+        publish([&](uint32_t i) { return robot_.scope[i] * 2.0f; });
+    else if (engineMode_ == 0)
+        publish([&](uint32_t i) { return bands_.sm2[i] * (i ? retroNorm_ : 1.0f) * 7.0f; });
+    else
+    {
+        const float scale = 7.0f / futureQ_;
+        publish([&](uint32_t i) {
+            return engineMode_ == 4 && i == 9 ? topVolume_ * 7.0f : fGate_[i] * (i ? scale : 7.0f);
+        });
     }
     if (changed)
         screenChanged();

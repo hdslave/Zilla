@@ -5,7 +5,7 @@
 // warm output stage, and a built-in Kerf-style five-voice carrier synth: five oscillators (Note + Note2..Note5)
 // summed into one resonant low-pass.
 // The modulator and the carrier are routable: each can come from the main input, the optional aux input, or the
-// built-in voice (carrier only). Its own page shows the band envelopes and two touch pads.
+// built-in voice (carrier only). The editor shares its active encoder bank with the host.
 #pragma once
 
 #include "canvas.h"
@@ -19,8 +19,7 @@
 namespace syl
 {
 
-// Parameter ids. Their order is also the order a host without clap.remote-controls pages through, six per encoder
-// page (SPEC 6, Parameters and the encoders), which matches the remote-controls pages below.
+// Stable parameter IDs. The remote-control pages separately define their encoder order.
 enum VocoderParam : clap_id
 {
     kModSrc = 1,
@@ -97,43 +96,37 @@ class VocoderScreen
     static const sixteen_plugin_screen_t kVersion2;
     static const sixteen_plugin_screen_v1_t kVersion1;
 
+    const RemotePage& bank() const;
+    bool isOpen() const { return width_ > 0; }
+
   private:
-    enum Panel
-    {
-        kModeStrip,
-        kFormant,
-        kResponse,
-        kBands,
-        kInfo,
-        kPanels
-    };
+    enum Page : uint8_t { Knobs, Pads, Routing };
+    enum Drag : uint8_t { Idle, Button, Dial, PadA, PadB, Slider, Piano };
     struct View
     {
         double v[kParamCount];
         uint8_t level[16];
-        bool dragFormant, dragResponse;
+        Page page;
+        Drag drag;
+        int8_t slot, base, picker, bank;
     };
-    enum Drag
-    {
-        kNoDrag,
-        kFormantDrag,
-        kResponseDrag,
-        kWidthDrag,
-        kButton
-    };
-    bool differs(Panel panel, const View& a, const View& b) const;
-    void draw(Canvas& c, Panel panel, const View& v);
-    void padValues(int32_t x, int32_t y, double& xValue, double& yValue) const;
     void endDrag();
+    int bankId() const;
+    const RemotePage& bankForId(int id) const;
+    void reconcile();
 
     Vocoder& v_;
     int width_ = 0, height_ = 0;
-    Rect rect_[kPanels];
     View shown_{};
     bool valid_ = false;
-    int retroChoice_ = 2;
-    Drag drag_ = kNoDrag;
+    // Navigation and drag state never enter a patch.
+    Page page_ = Knobs;
+    int8_t slot_ = -1, base_ = 36, picker_ = -1, bank_ = 0;
+    int8_t retroChoice_ = 2, external_ = 3;
+    Drag drag_ = Idle;
     VocoderParam xParam_ = kShift, yParam_ = kSharp;
+    double startValue_ = 0;
+    int startY_ = 0, startBank_ = -1, activeBank_ = -1;
 };
 
 class Vocoder final : public PluginBase

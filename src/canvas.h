@@ -31,9 +31,11 @@ class Canvas
     void outline(const Rect& r, uint32_t argb, int thickness = 2);
     void line(int x0, int y0, int x1, int y1, uint32_t argb, int thickness = 2);
     void disc(int cx, int cy, int radius, uint32_t argb);
-    // Text in the 5 x 7 pixel font (from the sp16plugins template), each font pixel drawn as scale x scale. Returns the x after it.
-    int text(int x, int y, const char* s, int scale, uint32_t argb);
-    static int textHeight(int scale) { return 7 * scale; }
+    void stroke(float x0, float y0, float x1, float y1, uint32_t argb, float weight);
+    // Cap height in pixels. Use the same metrics for fitting, centring and drawing.
+    static int textWidth(const char* s, int height);
+    void text(int x, int y, const char* s, int height, uint32_t argb);
+    void knob(int cx, int cy, int radius, const uint32_t* palette);
 
   private:
     uint32_t* px_;

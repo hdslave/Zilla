@@ -1,8 +1,8 @@
-# Syllable voice references
+# Zilla voice references
 
 Use this page when changing the sound or reviewing a new preset. Start with one dry phrase at a fixed input level. Listen at matched loudness and then check the raw output peaks. A brighter or louder patch can mask a lost consonant.
 
-The records below set the listening targets. The instrument manuals describe the functions and signal paths. Centre frequencies, pitch and time settings listed as Syllable choices are tuning decisions. None of these voices has been matched against a physical reference unit.
+The records below set the listening targets. The instrument manuals describe the functions and signal paths. Centre frequencies, pitch and time settings listed as Zilla choices are tuning decisions. None of these voices has been matched against a physical reference unit.
 
 ## 0.4.5 listening checks
 
@@ -18,7 +18,7 @@ The modular octave has a little more independent motion with Detail. Crystal mix
 
 **Evidence.** The [VF11 manual, pp. 4–12](https://medias.audiofanzine.com/files/vf11-manual-476644.pdf#page=8) shows eleven filter controls, an internal saw, compression, a gate and a voiced/unvoiced detector that can substitute noise for the carrier. Its panel marks 100, 225, 330, 470, 700, 1030, 1500, 2200, 3300, 4700 and 9000 Hz. [Bjango's vocoder survey](https://diagnostics.bjango.com/articles/daftpunkvocaleffects/) attributes the track to a VF-11. That attribution is secondary. The recording settings, source pitch, dry blend and mix processing remain unverified.
 
-**Syllable.** Load **VF11 Eleven** for the starting sound or **Orbital** for a slightly lower, harder attack. At centred Spread with Tolerance at zero each panel frequency has its own matching analysis and synthesis filters. The voice path rides the analysis level, favours the vocal midrange and substitutes one filtered noise source on fricatives. Gate has no carrier offset. Use Buzz to check the saw in isolation. The defaults are A2, a single voice and zero Width. Try short, evenly stressed words. Check that a held vowel stays pitched and the noise dies between words.
+**Zilla.** Load **VF11 Eleven** for the starting sound or **Orbital** for a slightly lower, harder attack. At centred Spread with Tolerance at zero each panel frequency has its own matching analysis and synthesis filters. The voice path rides the analysis level, favours the vocal midrange and substitutes one filtered noise source on fricatives. Gate has no carrier offset. Use Buzz to check the saw in isolation. The defaults are A2, a single voice and zero Width. Try short, evenly stressed words. Check that a held vowel stays pitched and the noise dies between words.
 
 **0.4.0 tuning.** Keep the rack dry and close. As in the [manual’s signal flow](https://medias.audiofanzine.com/files/vf11-manual-476644.pdf#page=7), the unvoiced noise enters before the synthesis bank. The detector now needs less high-frequency energy to stay open than to start. Listen for one continuous S without a saw flickering through it. The compressor lets a little more of the first attack through. The asymmetric input stage runs at double the sample rate. A second, gentle asymmetry on the low part of the rack output adds even harmonics before the rumble filter. The direct consonant bypasses that stage.
 
@@ -30,13 +30,13 @@ The modular octave has a little more independent motion with Detail. Crystal mix
 
 **Evidence.** [Carlos's own modular photographs](https://wendycarlos.com/photos.html) identify a modified 907 analyzer, ten follower and amplifier pairs, a 914 decoder and a polyphonic oscillator bank in her 1979 system. Her [vocoder Q&A, item 7](https://wendycarlos.com/vocoders.html) describes a bright pitched carrier and separate unvoiced articulation. Those notes guide the sound. The photographed patch is later than the score. [Moog's history of the instrument, pp. 10–12](https://cdn.inmusicbrands.com/Moog/Spectravox/Spectravox_Manual_RevB.pdf#page=11) connects the paired ten-channel banks to the score. The [907 circuit diagram](https://anaphonic.com/wp-content/uploads/moog_15_sch.pdf#page=4) shows the end filters around eight middle channels. The later 16-channel Moog is a separate design.
 
-**Syllable.** **Clockwork** matches the VF11 Eleven controls except for Mode, making the toggle a direct listening test. The eight middle bands sit at 250, 350, 500, 700, 1000, 1400, 2000 and 2800 Hz at centred Spread. Our low and high ends turn over at 180 and 3900 Hz. In 0.4.0 the upper octave has an independent oscillator per note at 42% amplitude. Its tiny tuning offset changes slowly. Listen to the beating on a long vowel and watch for a clean end to the word. The vowel channels release slowly while the high channel closes sooner. Use **Modular Choir** for five-note movement, or feed a sustained string or brass chord to the carrier input. Check the tail after one short vowel against the rack setting. Keep Classic 16 available for old sessions.
+**Zilla.** **Clockwork** matches the VF11 Eleven controls except for Mode, making the toggle a direct listening test. The eight middle bands sit at 250, 350, 500, 700, 1000, 1400, 2000 and 2800 Hz at centred Spread. Our low and high ends turn over at 180 and 3900 Hz. In 0.4.0 the upper octave has an independent oscillator per note at 42% amplitude. Its tiny tuning offset changes slowly. Listen to the beating on a long vowel and watch for a clean end to the word. The vowel channels release slowly while the high channel closes sooner. Use **Modular Choir** for five-note movement, or feed a sustained string or brass chord to the carrier input. Check the tail after one short vowel against the rack setting. Keep Classic 16 available for old sessions.
 
 ## Future · Korg RADIAS
 
 **Target — smooth Japanese breakbeat phrasing.** Aim for a bright, stable chord with a soft leading edge and consonants that stay on the beat. Upper vowels should move across the image while bass stays centred. Play syncopated sevenths and ninths with short slides.
 
-**Evidence.** The [RADIAS owner's manual](https://cdn.korg.com/us/support/download/files/c9f9bb7725d303cbc977b6e7cc08d464.pdf#page=14) describes sixteen stereo channels. Its [vocoder editing section](https://cdn.korg.com/us/support/download/files/c9f9bb7725d303cbc977b6e7cc08d464.pdf#page=63) describes envelope sensitivity, formant shift, high-pass consonant level and separate pan and level controls. The [RADIAS effect guide](https://cdn.korg.com/us/support/download/files/c9f9bb7725d303cbc977b6e7cc08d464.pdf#page=142) describes the stereo chorus and ensemble effects. The musical style guides Syllable’s patch design.
+**Evidence.** The [RADIAS owner's manual](https://cdn.korg.com/us/support/download/files/c9f9bb7725d303cbc977b6e7cc08d464.pdf#page=14) describes sixteen stereo channels. Its [vocoder editing section](https://cdn.korg.com/us/support/download/files/c9f9bb7725d303cbc977b6e7cc08d464.pdf#page=63) describes envelope sensitivity, formant shift, high-pass consonant level and separate pan and level controls. The [RADIAS effect guide](https://cdn.korg.com/us/support/download/files/c9f9bb7725d303cbc977b6e7cc08d464.pdf#page=142) describes the stereo chorus and ensemble effects. The musical style guides Zilla’s patch design.
 
 **Glass Choir** preserves the 0.3.1 single oscillator per note, brighter carrier shelves, quick envelopes, consonant tracking, output saturation and two moving stereo taps. Its presence should stay up front. Listen for the short release on each word.
 
@@ -44,7 +44,7 @@ The modular octave has a little more independent motion with Detail. Crystal mix
 
 Each channel measures power, attenuates leakage from neighbouring channels and feeds a broader synthesis band. A second, slower envelope in the vowel range keeps a little of the last mouth shape through a gap. It follows the next chord immediately. The higher bands close more quickly. The direct high-pass path has its own response to S and T sounds. Try short releases for broken rhythms and longer ones for a singing line.
 
-Width brings in the pan pattern and two pairs of moving taps. The later pair moves twice as fast. A low-pass filter softens the ensemble and the taps have no feedback. The lowest three bands have no spectral pan. Verify that the wide patch folds back to the same centre and that a fast repeated word remains intelligible. Syllable uses its own filter positions and pan map. The RADIAS formant recorder is outside this model.
+Width brings in the pan pattern and two pairs of moving taps. The later pair moves twice as fast. A low-pass filter softens the ensemble and the taps have no feedback. The lowest three bands have no spectral pan. Verify that the wide patch folds back to the same centre and that a fast repeated word remains intelligible. Zilla uses its own filter positions and pan map. The RADIAS formant recorder is outside this model.
 
 ## Robo · Boss VT-1
 
@@ -52,7 +52,7 @@ Width brings in the pan pattern and two pairs of moving taps. The later pair mov
 
 **Evidence.** The [VT-1 owner's manual](https://static.roland.com/assets/media/pdf/VT-1_OM.pdf) describes the fixed pitch of Robot and separate pitch and formant controls. The internal algorithm is unverified.
 
-**Syllable.** **Boss Robot** holds A2. **Unit One** starts at C3. The plug-in estimates a 14th-order vocal tract and excites it with a fixed pulse train. The pulse has a short decay and the tract has its own synthesis clock. Unpredictable speech and split highs restore consonants. Check Note against two different input pitches, then change Shift by an octave. Keep the musical period fixed.
+**Zilla.** **Boss Robot** holds A2. **Unit One** starts at C3. The plug-in estimates a 14th-order vocal tract and excites it with a fixed pulse train. The pulse has a short decay and the tract has its own synthesis clock. Unpredictable speech and split highs restore consonants. Check Note against two different input pitches, then change Shift by an octave. Keep the musical period fixed.
 
 ## Robo · Lexicon PCM 41
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 #
-# hdslave Syllable, a vintage-style vocoder effect for sp16plugins (SPEC 0.2).
+# hdslave Zilla, a vintage-style vocoder effect for sp16plugins (SPEC 0.2).
 #
 #   Desktop:  cmake -S . -B build && cmake --build build
 #   The unit: cmake -S . -B build-unit -DCMAKE_TOOLCHAIN_FILE=cmake/sp16plugins-unit.cmake && cmake --build build-unit
@@ -25,7 +25,12 @@ sp16plugins_add_plugin(Syllable
   src/future.cpp
   src/robo.cpp
   src/vocoder_screen.cpp
+  src/panel_art.cpp
+  src/panel_play.cpp
   src/presets.cpp)
+if(APPLE)
+  set_target_properties(Syllable PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME Zilla)
+endif()
 
 # The DSP must not contract multiplies into fused adds: that would move the last bit between builds and tools.
 set_source_files_properties(src/vocoder.cpp src/future.cpp src/robo.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")

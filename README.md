@@ -1,8 +1,12 @@
-# hdslave Syllable 0.4.5
+# hdslave Zilla 0.4.5
+
+Zilla is the new panel and display name for Syllable. The 0.4.5 sound, factory patches, plug-in ID and `Syllable.clap` file name stay the same.
 
 A live voice effect for the TORAIZ SP-16 with three performance modes, six principal sounds and 25 bundled patches. Start with a line-level voice on the main input and leave Carrier on Voice.
 
 ![Retro with its rack and modular selectors](docs/screen.png)
+
+The hardwired panel uses brass and amber for Retro, titanium and cyan for Future, and gunmetal and orange for Robo. Load **Short Circuit** to try the Robo delay. On XY Pads, move across the left pad to change the delay time and up to increase the return.
 
 **Start on Retro.** Speak a few short words into VF11 Eleven. Tap Moog 907 and repeat them on a long vowel. All knob settings stay in place. Both reference patches use an A2 saw. Try **Orbital** for a tighter attack or **Modular Choir** to hear all five notes.
 
@@ -16,43 +20,83 @@ A live voice effect for the TORAIZ SP-16 with three performance modes, six princ
 
 The [voice reference guide](docs/voicing.md) records the listening targets, sources, model choices and tests for future revisions. These are original interpretations of the instruments. The older Classic 16 sound still loads by preset or the Mode encoder.
 
+## Knobs and XY Pads
+
+In the expanded DriftOS editor, **Knobs** puts a dial above each of the six Classic readouts. Turn the hardware encoder or drag its dial vertically. The starting point follows the current value. Dragging sideways keeps the same control.
+
+The meter sits beside ZILLA on every page and expands into the Keys position when the keyboard is unavailable. On the expanded 780 × 285 screen, the seven bank buttons span the full row with a 108 × 47 touch area each.
+
+**Live** follows the selected engine. The other six buttons recall the standard parameter banks listed below. **XY Pads** always uses the Live controls. The first two knobs move the left cursor, the next two move the right cursor. Move right to increase X and up to increase Y.
+
+| Voice | Left pad · knobs 1 and 2 | Right pad · knobs 3 and 4 | Knobs 5 and 6 |
+| --- | --- | --- | --- |
+| Retro and Classic 16 | Shift / Sharp | Attack / Release | Detail / Mix |
+| Future | Shift / Sharp | Width / Detail | Release / Mix |
+| Robo · Boss | Shift / Sharp | Note / Drive | Detail / Mix |
+| Robo · Lexicon | Delay / Return | Tone / Drive | Width / Mix |
+
+Try the right pad on Glass Choir. Slide right to spread the chord, then up to bring out consonants. In Boss, the same gesture raises the note and adds drive. In Lexicon, sweep the left pad horizontally to tune the delay and move up to extend its tail.
+
+Turn the selector for semitone steps in Shift or 0.1 ms steps in Lexicon Delay. Push it or tap **Hold** on the pad page to sustain. The bottom row keeps Mix available. Future puts Attack and Release here so you can shape the envelope while the right pad controls the stereo image.
+
+The expanded editor offers one active bank to hosts that support CLAP remote-control updates. Closing it restores the original six pages. In DriftOS's compact device chain, the host reserves the last encoder for its slot mix. Expand Zilla for all six controls. Hosts without bank updates keep their own parameter mapping.
+
 ## Glass and Crystal
 
-Load **Glass Choir** for the bright, focused 0.3.1 voice. Load **Crystal Choir** for the softer octave, longer vowels and wider ensemble from 0.4.0. Both start on the same five-note chord. Tap GLASS or CRYSTAL above the Future meters to change the processing while keeping the notes, glide, width and other settings.
+![Glass Choir with Width and Detail on the right pad](docs/future.png)
 
-On the Chord page, turn **Detail** up to 75% to try the new processing. It brings out the beginning of each vowel on the vocoders and softens the pulse and unpitched consonants in Boss. Crystal also gains a moving upper register. Both Lexicon voices bypass Detail. All factory presets load at zero to keep their original sound.
+Load **Glass Choir** for the bright, focused 0.3.1 voice. Load **Crystal Choir** for the softer octave, longer vowels and wider ensemble from 0.4.0. Both start on the same five-note chord. Tap GLASS or CRYSTAL in the second row to change the processing while keeping the notes, glide, width and other settings.
+
+Move up the right pad in Future or turn knob 6 on the Chord page. Try 75%. It brings out the beginning of each vowel on the vocoders and softens the pulse and unpitched consonants in Boss. Crystal also gains a moving upper register. Both Lexicon voices bypass Detail. All factory presets load at zero to keep their original sound.
 
 A project that saved parameter values in 0.4.0 loads with Crystal selected and Detail at zero. Older 35-control states have no voice tag. Select Glass and save again for a Future sound from 0.3.1. A host loading the factory key `glass-choir` recalls Glass. The new key is `crystal-choir`.
 
+## Play the carrier
+
+![Glass Choir with the first of its five notes selected](docs/keys.png)
+
+Tap **Keys** beside Zilla to open the full-width keyboard. Keep speaking to hear pitch changes. The keyboard holds the note after you lift your finger. With the internal carrier, knobs 1–5 tune the five notes and knob 6 chooses the waveform.
+
+- The five cells above the keys represent Note and Notes 2–5. Tap a pitch or an empty **+** cell, then touch or slide across the keys. Only that voice changes. **Off** removes the selected extra voice.
+- Use the two **Oct** buttons to browse the keyboard without retuning. The first voice spans C1–C7. The extra voices reach C6. The Chord page also allows notes below C1.
+- Boss has one pulse pitch. Lexicon and external carriers have no internal keyboard. Tap **Back** to return to the previous view.
+
 ## Routing
 
-| Use | Where Syllable goes | Settings |
-| --- | --- | --- |
-| Mic preamp and internal voice | An effect on a **THRU** track whose SOURCE is LINE IN L (or LINE IN L/R) | Mod src = `In L` (or `In L+R`), Carrier = `Voice` |
-| Mic preamp and **another track** as carrier | An effect in a **SEND FX** slot. Pan the THRU track holding the mic hard left, pan the carrier track hard right, send both to that send (DriftOS pans a track before its send tap) | `Send Split` preset with Mod src = `In L`, Carrier = `In R` |
-| Mic on one channel of a stereo external source, carrier on the other | A THRU track with SOURCE = LINE IN L/R or the same split on a mixer/synth wired into both line inputs | Mod src = `In L`, Carrier = `In R` (or the swap) |
+Open **Routing** to see both channels. **Modulator** carries the voice, rhythm or other sound that shapes the effect. **Carrier** supplies the pitched sound. Tap either readout to choose its input. Knobs 1 and 2 also select these sources in Retro and Future. Cancel or press the selector to leave the picker.
 
-- On hosts that route a **second audio input** to a plug-in (the aux port, SPEC 3.3), `Aux L`, `Aux R` and
-  `Aux L+R` pick the other track or bus there. DriftOS feeds silence to input ports other than the main one, so on
-  DriftOS use the SEND FX split above. The aux choices stay silent until a host routes them.
+The checkmark identifies the selected source. The underlined **L** and **R** show which channels each option uses. Tap anywhere in the row to select it. Choose **Voice** to return to the internal synth.
 
-Robo needs only Mod src. Mix blends the effect with the original stereo main input. With split routing, keep Mix at 100% to avoid hearing the unprocessed channels.
+**Synth On** uses the internal voice. Tap it to switch off the oscillator and recall the last external carrier in this session. The initial external choice is In R. Tap **Synth Off** to return to your stored chord. Robo uses only the modulator and keeps the carrier setting for when you return.
 
-## Touch panel
+![Choose an external carrier or restore the internal voice](docs/carrier.png)
 
-Tap Retro, Future or Robo. Each mode has two buttons above the meters. The Retro buttons change Mode without moving any other knob. Returning to Retro recalls the last rack or modular selection during the session. The meters show the active channel count, or recent output peaks in Robo.
+### Use a different track as the modulator
 
-Drag the upper pad for Shift and Sharp and the lower one for Attack and Release. Turn the selector to change Shift by a semitone. Press it or tap Hold to sustain. Drag Width for stereo movement.
+1. Put Zilla in a **SEND FX** slot. Choose Retro or Future. Send two tracks to that same slot.
+2. Pan the track you want as the modulator hard left. This could be a vocal sample, a drum loop or a THRU track. Pan the track carrying the chord or sustained tone hard right.
+3. Tap **Routing → Send Split**. Zilla uses In L for the modulator and In R for the carrier. This switches off the internal synth and leaves your patch settings and Mix intact.
+4. Tap **Wet Only** to set Zilla's Mix to 100%. Adjust the track faders for the dry signals and the sends for the effect. **Swap L/R** reverses the input assignments inside Zilla.
+
+![Send Split showing both input channels and the pan instructions](docs/split.png)
+
+DriftOS takes its send after panning and before the track fader. Panning changes the dry stereo image too. Zilla sees the stereo bus and cannot read track numbers or move the mixer controls. The **Send Split** factory preset loads an entire patch. The **Send Split** button changes only the two sources.
+
+For a single mic with the built-in voice, insert Zilla on a THRU track, choose the matching line input and use **Synth On**. For two sources already wired left and right, use a stereo THRU track with **Send Split**. The Aux choices use the plug-in's second port on hosts that feed it. That port receives silence in DriftOS.
+
+## Voices
+
+Choose Retro, Future or Robo in the top row. The two voice buttons change the selected model in place. Returning to Retro recalls the last rack or modular selection during the session. The meter shows the bands in the current bank or recent peaks in Robo.
 
 ![Lexicon with delay, feedback and output controls](docs/robo.png)
 
-In Lexicon the upper pad sets Delay and Return. The lower pad sets Tone and Drive. Turn the selector to tune the delay in 0.1 ms steps. Hold repeats one cycle. Changing the delay no longer alters the sibilance split or release time of the vocoder.
+Lexicon replaces the Detail slider with a delay voice switch. Hold repeats one cycle. Changing the delay leaves the vocoder’s sibilance split and release time intact.
 
-**Short Circuit** brings back the clearer speech and softer repeats from the 0.2.0 demo at 7.06 ms and 85.4% feedback. **Planet Rock** keeps its 0.3.0 sound at 6.8 ms and 89%. Tap **CIRCUIT** or **PLANET** below the Robo meters to switch the feedback filter and voice balance while keeping your Delay and Return settings. Load a factory preset to recall its timing as well.
+**Short Circuit** brings back the clearer speech and softer repeats from the 0.2.0 demo at 7.06 ms and 85.4% feedback. **Planet Rock** keeps its 0.3.0 sound at 6.8 ms and 89%. Tap **CIRCUIT** or **PLANET** beneath the XY pads to switch the feedback filter and voice balance while keeping your Delay and Return settings. Load a factory preset to recall its timing as well.
 
 ## Controls
 
-Syllable has 37 automatable parameters across six pages. The first 35 IDs, existing preset keys, CLAP ID `com.hdslave.syllable` and file name `Syllable.clap` are unchanged. Existing 0.3.0 states retain their delay settings and default to the Planet voice. Reload **Short Circuit** from the factory bank to hear the restored version. Version 0.3.0 ignores the new voice setting.
+Zilla has 37 automatable parameters across six pages. All 37 parameter IDs, factory keys, CLAP ID `com.hdslave.syllable` and file name `Syllable.clap` are unchanged. Existing 0.3.0 states retain their delay settings and default to the Planet voice. Reload **Short Circuit** from the factory bank to hear the restored version. Version 0.3.0 ignores the new voice setting.
 
 State version 2 imports version 1. Old states with fewer than 32 controls load with Width off. Old active Lexicon patches recover Delay and Return from the original split and release settings. Reassign old host automation of those two controls to IDs 33 and 34. Versions before 0.3.0 cannot read version 2 states.
 
@@ -125,9 +169,11 @@ See the [earlier engineering archive](docs/engineering-0.1.md) for the original 
 
 ## Install
 
-Use an ARM package for the SP-16. Extract it at the root of a compatible plug-in stick. It places the effect at `Plugins/Syllable.clap` and the guide and licence notices under `PluginDocs/Syllable-docs/`. The macOS build is a separate desktop CLAP bundle.
+Use an ARM package for the SP-16. Extract it at the root of a compatible plug-in stick. It places the effect at `Plugins/Syllable.clap` and the guide and licence notices under `PluginDocs/Zilla-docs/`. The macOS build is a separate desktop CLAP bundle.
 
 ## Build and test
+
+The dial and Barlow SemiBold glyph masks are built into the plug-in. Normal builds need no font installation or FreeType library. See [the optional generator](tools/panel_assets.cpp) for the input font checksum and rebuild instructions.
 
 Desktop (macOS or Linux), then the conformance kit's checker from a build of sp16plugins:
 
@@ -166,7 +212,26 @@ python3 tests/check-audio.py mac-arm64 build/syllable-bench build/Syllable.clap
 
 Each platform has 85 stereo references captured from the original 0.4.5 packages. The CLAP host hashes each float word outside the cost markers. The factory set covers all 25 presets at both 0% and 75% Detail. Additional cases include `--cold` for the first active callback, `--sweep` for Shift and note changes seven frames into a block, and `--split=N` for unchanged Mix events N frames apart. The two platforms have separate reference columns because their filter sums use different arithmetic paths.
 
+### Earlier Zilla panel performance
+
+These results predate the Knobs, XY Pads and Routing views. The first Zilla ARM build was `28f16a318afc7fec940afd5c6192896c31e6c66c55f7b577364a0774f3b6922e`. Its optimized build was `0c00ea30f097d48df05dcfd13b8216ddfeef53745b05b8278696321b01da2248`. Both use the 0.4.5 sound. The optimized file is 4,064 bytes larger.
+
+That build introduced partial updates to meter segments and piano keys. Letter widths are calculated at compile time. On ARMv7, NEON handles groups of four pixels, with scalar handling at the clip boundary. Each audio callback selects the level calculation once for the whole bank.
+
+Across six presets, all 147 panel render checks matched the original pixel and dirty rectangle fingerprints. The table gives mean Cortex-A9 guest instructions per render in QEMU. These counts measure work in the render function. They do not measure SP-16 frame times or total audio CPU load.
+
+| Render | First panel | Optimized | Reduction |
+| --- | ---: | ---: | ---: |
+| Live meters | 45,888 | 5,199 | 88.7% |
+| Play a note | 1,089,906 | 277,005 | 74.6% |
+| Open source picker | 3,283,645 | 874,171 | 73.4% |
+| Open keyboard | 1,423,628 | 766,988 | 46.1% |
+| Width | 216,142 | 110,618 | 48.8% |
+| First render | 3,527,900 | 3,086,309 | 12.5% |
+
 ### SP-16 optimization pass 2
+
+The instruction counts and binary hashes in this section describe the three builds before the panel redesign. The last of these is tagged `sound-lock-0.4.5-pass2`. Zilla uses the same processing code. The screen and display name give the new binary a different hash.
 
 The 0.4.5 sound and version stay fixed. Pass 2 reads each event once and selects steady input routes once per span. The input and output filters keep their working state in local variables. Stereo delay targets update with the control clock and the read heads keep moving every sample.
 
@@ -269,7 +334,8 @@ The tests cover the difference in Retro decay, the timing of the first two delay
 
 ## Licence
 
-MIT. `release-docs/LICENSES.txt` carries the notices for this code, the CLAP 1.2 headers, the `sixteen/screen`
+The plug-in code is MIT licensed. The Barlow glyphs use the SIL Open Font License 1.1.
+`release-docs/LICENSES.txt` carries both licences and the notices for the CLAP 1.2 headers, the `sixteen/screen`
 headers (technopop and the freesp16 contributors) and the sp16plugins template's font and canvas helpers. The
 carrier voice follows the oscillator and filter approach of hdslave Kerf (MIT, same author), now a four-pole
 ladder low-pass with brightness shelves.

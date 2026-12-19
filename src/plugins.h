@@ -8,6 +8,7 @@
 namespace syl
 {
 
+inline constexpr char kDisplayName[] = "Zilla";
 extern const clap_plugin_descriptor_t kVocoderDescriptor;
 const clap_plugin_t* createVocoder(const clap_host_t* host);
 
