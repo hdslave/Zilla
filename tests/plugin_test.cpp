@@ -3,6 +3,7 @@
 #include "wav.h"
 
 #include <clap/clap.h>
+#include <sixteen/audio-input.h>
 #include <sixteen/screen.h>
 #include <sixteen/screen-v1.h>
 
@@ -252,7 +253,7 @@ float signalAt(const Spec& s, uint64_t f, int ch, int port)
     return 0.0f;
 }
 
-Run render(Instance& in, const Spec& s)
+Run render(Instance& in, const Spec& s, const clap_event_header_t* first = nullptr)
 {
     check(in.active, "render needs an active instance");
     Run run;
@@ -329,6 +330,14 @@ Run render(Instance& in, const Spec& s)
         pr.audio_outputs = outputs;
         pr.audio_outputs_count = 1;
         pr.in_events = &ie.list;
+        clap_input_events_t single{const_cast<clap_event_header_t*>(first),
+            [](const clap_input_events_t*) -> uint32_t { return 1; },
+            [](const clap_input_events_t* l, uint32_t) { return static_cast<const clap_event_header_t*>(l->ctx); }};
+        if (first && !pos)
+        {
+            check(evs.empty() && first->time < n, "note fits the first block");
+            pr.in_events = &single;
+        }
         pr.out_events = &out.list;
         out.sigs.clear();
         const clap_process_status st = in.p->process(in.p, &pr);
@@ -809,7 +818,7 @@ void testMeta()
         clap_id id;
         double v;
     };
-    for (const Case& c : {Case{1, 3}, Case{2, 6}, Case{9, 1}, Case{12, 2}, Case{13, 69}, Case{7, 0.7}, Case{15, 0.3}, Case{23, 2}, Case{24, -0.6}, Case{24, 0.6}, Case{25, 0}, Case{25, 45}, Case{28, 60}, Case{29, 0.5}, Case{30, 1}, Case{30, 0}, Case{30, 3}, Case{30, 2}, Case{30, 4}, Case{33, 6.8}, Case{34, 0.89}, Case{31, 1}, Case{31, 0}, Case{36, 0}, Case{36, 1}, Case{37, 0.75}})
+    for (const Case& c : {Case{1, 3}, Case{2, 6}, Case{9, 1}, Case{12, 2}, Case{13, 69}, Case{7, 0.7}, Case{15, 0.3}, Case{23, 2}, Case{24, -0.6}, Case{24, 0.6}, Case{25, 0}, Case{25, 45}, Case{28, 60}, Case{29, 0.5}, Case{30, 1}, Case{30, 0}, Case{30, 3}, Case{30, 2}, Case{30, 4}, Case{30, 5}, Case{33, 6.8}, Case{34, 0.89}, Case{31, 1}, Case{31, 0}, Case{36, 0}, Case{36, 1}, Case{37, 0.75}})
     {
         char text[64];
         double back = -1;
@@ -1020,6 +1029,371 @@ void testRouting()
     check(maxDiff(stereo, splitRun(false, 72, -1)) == 0, "external carrier ignores synth tuning");
     check(peakOf(splitRun(false, 45, 0)) < .00001 && peakOf(splitRun(false, 45, 1)) < .00001,
           "both modulator and external carrier are needed for voiced output");
+}
+
+void testVocalist()
+{
+    std::printf("-- Vocalist, live pads and fixed insert\n");
+    const auto route = [](Instance& v, uint32_t source) {
+        const auto* ext = static_cast<const sixteen_plugin_audio_input_t*>(v.p->get_extension(v.p, SIXTEEN_EXT_AUDIO_INPUT));
+        check(ext && ext->struct_size >= sizeof(*ext) && ext->version == SIXTEEN_AUDIO_INPUT_VERSION && ext->set_source,
+              "optional instrument audio input");
+        ext->set_source(v.p, source);
+        const auto* np = static_cast<const clap_plugin_note_ports_t*>(v.p->get_extension(v.p, CLAP_EXT_NOTE_PORTS));
+        clap_note_port_info_t info{};
+        check(np && np->count(v.p, true) == 1 && np->get(v.p, 0, true, &info) &&
+              (info.supported_dialects & CLAP_NOTE_DIALECT_CLAP) && (info.supported_dialects & CLAP_NOTE_DIALECT_MIDI),
+              "one CLAP and MIDI input");
+        check(v.preset("after-hours") && v.value(30) == 5 && v.value(13) == 57, "load After Hours");
+    };
+    const auto vowel = [](double hz, double rate) {
+        return [=](uint64_t i, int ch, int port) {
+            const double t = 6.283185307179586 * hz * i / rate;
+            return ch || port ? 0.0f : float(.23 * std::sin(t) + .11 * std::sin(3 * t) + .07 * std::sin(6 * t));
+        };
+    };
+    const auto pitch = [](const Run& r, double hz, double original, double rate) {
+        auto power = [&](double f) { return goertzelHann(r.l, size_t(rate / 8), size_t(rate / 5), f, rate); };
+        return power(hz) > 0.00003 && power(hz) > 80 * power(original);
+    };
+    for (double rate : {44100., 48000., 96000., 192000.})
+    {
+        Instance fx;
+        route(fx, SIXTEEN_INPUT_TRACK);
+        const auto bytes = fx.saveState();
+        fx.set(30, 1);
+        fx.loadState(bytes);
+        check(fx.saveState() == bytes, "Vocalist state round trip");
+        fx.activate(rate);
+        Spec s;
+        s.frames = size_t(rate * 0.34);
+        s.aux = false;
+        s.sig = vowel(143, rate);
+        check(pitch(render(fx, s), 220, 143, rate), "lock a low voice to A3");
+        fx.p->reset(fx.p);
+        s.sig = vowel(59, rate);
+        check(pitch(render(fx, s), 220, 59, rate), "lock a low phrase ending to A3");
+        fx.p->reset(fx.p);
+        s.sig = vowel(349, rate);
+        check(pitch(render(fx, s), 220, 349, rate), "lock a high voice to A3");
+    }
+
+    // A changing glottal pulse excites three fixed vowel resonances.
+    // Locking a stationary sine alone misses pitch flutter on real syllables.
+    {
+        Instance voice;
+        route(voice, SIXTEEN_INPUT_TRACK);
+        voice.activate();
+        Spec moving;
+        moving.frames = 44100;
+        moving.aux = false;
+        std::vector<float> samples(moving.frames);
+        constexpr double tau = 6.283185307179586;
+        double phase = 0;
+        struct Formant
+        {
+            double a, b, gain, y = 0, z = 0;
+            Formant(double hz, double width, double g) : gain(g)
+            {
+                const double decay = std::exp(-0.5 * tau * width / 44100);
+                a = 2 * decay * std::cos(tau * hz / 44100);
+                b = decay * decay;
+            }
+            double run(double pulse)
+            {
+                const double out = a * y - b * z + gain * pulse;
+                z = y;
+                return y = out;
+            }
+        } low(690, 94, .020), mid(1180, 110, .018), high(2530, 150, .014);
+        for (size_t i = 0; i < samples.size(); ++i)
+        {
+            const double t = tau * i / 44100;
+            phase += (158 + 52 * std::sin(1.25 * t) + 12 * std::sin(5.7 * t)) / 44100;
+            const double pulse = phase >= 1 ? 1 : 0;
+            phase -= pulse;
+            samples[i] = float(low.run(pulse) + mid.run(pulse) + high.run(pulse));
+        }
+        moving.sig = [&](uint64_t f, int, int) { return samples[f]; };
+        const auto out = render(voice, moving);
+        // Compare adjacent periods at the requested A3, with fractional lag.
+        constexpr double period = 44100.0 / 220;
+        double cross = 0, energy = 0;
+        for (size_t i = 4410; i < out.l.size(); ++i)
+        {
+            const size_t j = i - size_t(period);
+            const double a = out.l[i];
+            const double b = out.l[j] + (period - size_t(period)) * (out.l[j - 1] - out.l[j]);
+            cross += 2 * a * b;
+            energy += a * a + b * b;
+        }
+        std::printf("  moving vowel correlation %.4f\n", cross / energy);
+        check(energy > 10 && cross > 0.92 * energy, "hold A3 through a changing vowel pitch");
+    }
+    // A fixed-level glissando goes through unison and up beyond an
+    // octave of correction. Small slices of the input must not make
+    // the held note pump. Check tracking of a deliberate level change too.
+    {
+        Instance voice;
+        route(voice, SIXTEEN_INPUT_TRACK);
+        voice.activate();
+        Spec sweep;
+        sweep.aux = false;
+        sweep.frames = 88200;
+        sweep.sig = [](uint64_t f, int, int) {
+            const double t = 6.283185307179586 * f / 44100;
+            const double p = 158 * t - 52 / 1.25 * std::cos(1.25 * t) - 12 / 5.7 * std::cos(5.7 * t) + 5.0 / 3 * std::sin(3 * t);
+            const double scale = f < 61740 ? 1 : 0.25;
+            return float(scale * (0.20 * std::sin(p) + 0.11 * std::sin(3 * p) + 0.07 * std::sin(6 * p)));
+        };
+        const auto lock = render(voice, sweep);
+        std::vector<double> levels;
+        for (size_t f = 5292; f + 2005 < 61740; f += 441)
+            levels.push_back(rmsOf(lock, f, f + 2005)); // ten cycles at A3
+        std::sort(levels.begin(), levels.end());
+        const auto quiet = levels[levels.size() / 10], loud = levels[levels.size() * 9 / 10];
+        const auto tail = rmsOf(lock, 70560, 85995);
+        std::printf("  constant-input A3 spread %.2f dB, quiet phrase %.3f rms\n", 20 * std::log10(loud / quiet), tail);
+        check(quiet > .07 && loud < 1.23 * quiet, "steady level through a wide sustained pitch bend");
+        check(tail > 0.16 * quiet && tail < 0.40 * quiet, "vowel compensation preserves the singer's dynamics");
+    }
+    // Listen for a cut in the delayed vowel as well as at the button
+    // edge. The worst splice can be a full analysis window later.
+    {
+        for (int test = 0; test < 4; ++test)
+        {
+            Instance voice;
+            route(voice, SIXTEEN_INPUT_TRACK);
+            voice.set(17, 0);
+            if (test == 1)
+            {
+                voice.set(13, 38);
+                voice.set(3, 12);
+            }
+            voice.activate();
+            Spec jumps;
+            jumps.aux = false;
+            jumps.frames = 44100;
+            jumps.sig = vowel(test == 1 ? 103 : test == 2 ? 165 : 143, 44100);
+            if (test == 3)
+                jumps.sig = [](uint64_t i, int, int) { return float(.26 * std::sin(6.283185307179586 * i * 2800 / 44100)); };
+            for (unsigned i = 6097, n = 0; i < jumps.frames - 4000; i += 3331, ++n)
+                jumps.events.push_back(test == 2 ? Event{i, 13, n % 2 ? 75. : 37.} : Event{i, 9, n % 2 ? 0. : 1.});
+            jumps.events.push_back({40997, 9, 0});
+            const auto out = render(voice, jumps);
+            double jump = 0;
+            for (size_t i = 5000; i < out.l.size(); ++i)
+                jump = std::max(jump, std::fabs(double(out.l[i]) - out.l[i - 1]));
+            std::printf("  largest sample step %d %.5f\n", test, jump);
+            check(peakOf(out) > .1 && jump < (test == 3 ? .12 : .05), "no hard cut on Hold or fast changes");
+            if (test == 1)
+            {
+                voice.p->reset(voice.p);
+                jumps.blocks = {1, 31, 7, 64, 15};
+                check(maxDiff(out, render(voice, jumps)) < 1e-6, "Hold crossfade survives irregular blocks");
+            }
+        }
+    }
+
+    // A held key keeps its pitch as a new harmony joins. Even a long
+    // glide must never pull the first live note up from the saved A3.
+    {
+        Instance pads;
+        route(pads, SIXTEEN_INPUT_EXTERNAL);
+        pads.set(17, 1);
+        pads.activate();
+        Spec warm;
+        warm.frames = 11025;
+        warm.sig = vowel(153, 44100);
+        render(pads, warm);
+        clap_event_midi_t press{{sizeof press, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, 0}, 0, {0x90, 60, 127}};
+        const auto first = render(pads, warm, &press.header);
+        press.data[1] = 67;
+        const auto both = render(pads, warm, &press.header);
+        auto tone = [](const Run& r, double hz) { return goertzelHann(r.l, 1100, 4400, hz); };
+        check(tone(first, 261.625565) > 0.0001 && tone(first, 261.625565) > 80 * tone(first, 220),
+              "live note attacks on the played pitch");
+        check(tone(both, 261.625565) > 0.00003 && tone(both, 391.995436) > 0.00003,
+              "second pad joins the first without stealing its pitch");
+    }
+
+    Instance live, fx;
+    route(live, SIXTEEN_INPUT_EXTERNAL);
+    route(fx, SIXTEEN_INPUT_TRACK);
+    const auto bytes = live.saveState();
+    live.activate();
+    fx.activate();
+    const auto uiTest = [&] {
+        Surface surface(780, 285);
+        live.screen->on_open(live.p, 780, 285);
+        std::vector<sixteen_screen_rect_t> rects;
+        uint32_t n;
+        check(screenDirtyOk(live, surface, true, 1, n, rects), "live input panel");
+        clap_remote_controls_page_t bank{};
+        check(live.pages->get(live.p, 0, &bank) && bank.param_ids[0] == 14 && bank.param_ids[1] == 17,
+              "pads provide pitch, first knobs give fine tune and glide");
+        for (int selection : {1, 2, 0})
+        {
+            int x = 500 + 110 * selection;
+            check(live.screen->touch(live.p, SIXTEEN_TOUCH_DOWN, x, 77) &&
+                  live.screen->touch(live.p, SIXTEEN_TOUCH_UP, x, 77), "select live input");
+            check(live.value(1) == selection && live.value(13) == 57, "input selection leaves saved pitch alone");
+            check(screenDirtyOk(live, surface, false, 1, n, rects) && n == 1, "repaint live selector");
+        }
+        live.screen->on_close(live.p);
+    };
+    uiTest();
+
+    Spec s;
+    s.frames = 16000;
+    s.sig = vowel(160, 44100);
+    check(peakOf(render(live, s)) == 0, "closed pads do not monitor the microphone");
+    clap_event_note_t note{};
+    note.header = {sizeof note, 7, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_ON, 0};
+    note.note_id = 8;
+    note.key = 60;
+    note.velocity = 1;
+    check(pitch(render(fx, s, &note.header), 220, 160, 44100), "insert stays on its saved note");
+    auto c = render(live, s, &note.header);
+    check(peakOf(c, 0, 7) == 0 && pitch(c, 261.625565, 160, 44100), "pad at frame seven opens C4");
+    note.note_id = 9;
+    note.key = 64;
+    const auto chord = render(live, s, &note.header);
+    check(pitch(chord, 261.625565, 160, 44100) && pitch(chord, 329.627557, 160, 44100), "two pads shift one voice");
+    note.header.type = CLAP_EVENT_NOTE_OFF;
+    check(pitch(render(live, s, &note.header), 261.625565, 160, 44100), "release E4, keep C4");
+    note.header.type = CLAP_EVENT_NOTE_CHOKE;
+    note.note_id = note.port_index = note.key = note.channel = -1;
+    check(peakOf(render(live, s, &note.header), 256) == 0, "choke shuts the live gate");
+    clap_event_midi_t midi{{sizeof midi, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, 0}, 0, {0x93, 62, 127}};
+    Spec gap;
+    gap.frames = 8192;
+    render(live, gap, &midi.header);
+    check(pitch(render(live, s), 293.664768, 160, 44100), "MIDI note survives silence between words");
+    midi.data[2] = 0;
+    check(peakOf(render(live, s, &midi.header), 256) == 0, "velocity zero releases MIDI note");
+    check(live.saveState() == bytes, "playing never rewrites the patch");
+
+    fx.p->reset(fx.p);
+    s.events = {{5013, 13, 60}, {7503, 25, 67}, {9927, 3, 2}, {10543, 25, 0}};
+    auto reference = render(fx, s);
+    fx.loadState(bytes);
+    fx.p->reset(fx.p);
+    s.blocks = {1, 13, 7, 64, 19};
+    auto irregular = render(fx, s);
+    check(maxDiff(reference, irregular) < 1e-6, "pitch, chord and colour changes survive block splits");
+    fx.loadState(bytes);
+    fx.p->reset(fx.p);
+    s.events = {{5100, 9, 1}, {10600, 9, 0}};
+    s.spans = {{0, 5500}};
+    auto hold = render(fx, s);
+    check(rmsOf(hold, 8000, 10200) > 0.02 && hold.sleeps > 0, "hold sustains a vowel then releases to sleep");
+    fx.p->reset(fx.p);
+    s.spans.clear();
+    s.events.clear();
+    s.sig = [](uint64_t f, int, int) { return float(0.18 * std::sin(6.283185307179586 * f * 7300 / 44100)); };
+    auto hiss = render(fx, s);
+    check(goertzelHann(hiss.l, 5000, 10000, 7300) > 0.001 && goertzelHann(hiss.l, 5000, 10000, 220) < 1e-6,
+          "unvoiced highs stay unshifted");
+}
+
+void testPitchBend()
+{
+    std::printf("-- pitch bend in every keyed mode\n");
+    using Bend = clap_event_note_expression_t;
+    const auto tuning = [](double semitones, int channel, int id = -1) {
+        return Bend{{sizeof(Bend), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_EXPRESSION, 0},
+                    CLAP_NOTE_EXPRESSION_TUNING, id, 0, static_cast<int16_t>(channel), -1, semitones};
+    };
+    const auto wheel = [](int value, uint8_t channel) {
+        return clap_event_midi_t{{sizeof(clap_event_midi_t), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, 0},
+                                0, {uint8_t(0xe0 | channel), uint8_t(value & 127), uint8_t(value >> 7)}};
+    };
+    const auto press = [](int key, int id, int channel) {
+        return clap_event_note_t{{sizeof(clap_event_note_t), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_ON, 0},
+                                 id, 0, static_cast<int16_t>(channel), static_cast<int16_t>(key), 1};
+    };
+    const auto hz = [](double pitch) { return 440 * std::exp2((pitch - 69) / 12); };
+    const auto power = [&](const Run& out, double pitch) { return goertzelHann(out.l, 4096, 8192, hz(pitch)); };
+    const auto expect = [&](const Run& out, double pitch, double other, const char* label) {
+        const double want = power(out, pitch), unwanted = power(out, other);
+        std::printf("  %s at %.2f Hz %.3g, alternative %.3g\n", label, hz(pitch), want, unwanted);
+        check(want > 1e-7 && want > 5 * unwanted, label);
+    };
+    for (int mode = 0; mode <= 6; ++mode)
+    {
+        Instance in;
+        check(in.preset("after-hours"), "load source test patch");
+        const auto* ext = static_cast<const sixteen_plugin_audio_input_t*>(in.p->get_extension(in.p, SIXTEEN_EXT_AUDIO_INPUT));
+        ext->set_source(in.p, SIXTEEN_INPUT_EXTERNAL);
+        in.set(30, mode == 6 ? 1 : mode);
+        in.set(36, mode == 6 ? 1 : 0); // Future Crystal
+        in.set(10, 0);
+        in.set(17, 1); // long note glide must not slow bend
+        in.set(23, 0); // Buzz
+        const auto bytes = in.saveState();
+        in.activate();
+        Spec s;
+        s.aux = false;
+        s.frames = 16384;
+        s.sig = [mode, &s](uint64_t frame, int, int) {
+            const uint64_t f = frame + s.steadyBase;
+            const double p = 6.283185307179586 * 143 * f / 44100;
+            float x = float(.23 * std::sin(p) + .11 * std::sin(3 * p) + .07 * std::sin(6 * p));
+            if (mode != 5)
+            {
+                uint64_t r = f * 0x9e3779b97f4a7c15ull;
+                r = (r ^ (r >> 31)) * 0x94d049bb133111ebull;
+                x += float(.16 * (double(r >> 11) / 9007199254740992.0 - 0.5));
+            }
+            return x;
+        };
+        const auto play = [&](const clap_event_header_t* e) {
+            auto out = render(in, s, e);
+            s.steadyBase += s.frames;
+            return out;
+        };
+        std::printf("  mode %d\n", mode);
+        const auto lead = press(60, 1, 0);
+        const auto down = tuning(-2, 0);
+        const auto up = wheel(13825, 0); // 14-bit bend, including the low byte
+        const auto center = wheel(8192, 0);
+        const auto otherChannel = tuning(2, 3);
+        {
+            Spec silent;
+            silent.frames = 64;
+            check(render(in, silent, &down.header).sleeps > 0, "wheel state received while idle");
+        }
+        expect(play(&lead.header), 58, 60, "held bend applies to a new pad");
+        expect(play(&up.header), 60 + (13825 - 8192) / 4096.0, 60, "MIDI wheel bends held note");
+        expect(play(&center.header), 60, 62, "MIDI wheel returns to center");
+        expect(play(&otherChannel.header), 60, 62, "other channel leaves pad in tune");
+        if (mode != 3)
+        {
+            const auto harmony = press(67, 2, 0);
+            play(&harmony.header);
+            const auto strip = tuning(2, 0);
+            const auto chord = play(&strip.header);
+            expect(chord, 62, 60, "CLAP strip bends the first chord note");
+            expect(chord, 69, 67, "CLAP strip bends the second chord note");
+            if (mode == 5)
+            {
+                const auto perNote = tuning(-2, 0, 1);
+                const auto partial = play(&perNote.header);
+                expect(partial, 58, 62, "CLAP tuning addresses the specified note ID");
+                expect(partial, 69, 67, "per-note tuning leaves the other harmony in tune");
+            }
+            const auto release = tuning(0, 0);
+            const auto straight = play(&release.header);
+            expect(straight, 60, 62, "CLAP strip release centers the chord");
+            expect(straight, 67, 69, "CLAP strip release centers the second note");
+        }
+        expect(play(&down.header), 58, 60, "CLAP strip bends a held pad down");
+        check(in.saveState() == bytes, "bend is transient");
+        in.p->reset(in.p);
+        const auto reset = play(&lead.header);
+        expect(reset, 60, 58, "reset clears performance tuning");
+    }
 }
 
 void testVoicePitch()
@@ -2016,7 +2390,7 @@ void testScreen()
     tap(526, 255);
     check(in.value(37) > 0.70 && in.value(37) < 0.80, "Detail uses the Detail slider");
     const double attack = in.value(7), release = in.value(8), detail = in.value(37);
-    tap(695, 24);
+    tap(584, 24);
     check(in.value(30) == 3, "Robo tab");
     in.set(2, 6);
     check(screenDirtyOk(in, sf, false, 1, n, rects) && n == 0, "Robo has no active carrier");
@@ -2040,6 +2414,18 @@ void testScreen()
     check(in.value(32) > 0.5, "touch Width");
     tap(86, 253);
     check(in.value(9) == h0, "touch Hold");
+    tap(720, 24);
+    check(in.value(30) == 5, "Vocalist tab");
+    expectBank({13, 17, 3, 20, 32, 6});
+    tap(728, 78);
+    check(in.value(13) == 72, "Vocalist octave up");
+    tap(480, 78);
+    check(in.value(13) == 60, "Vocalist octave down");
+    tap(602, 78);
+    expectBank({13, 25, 26, 27, 28, 17});
+    tap(346, 78);
+    expectBank({1, 21, 29, 20, 19, 6});
+    tap(217, 73);
     tap(286, 24);
     check(in.value(30) == 2 && in.value(2) == 6, "return to Retro MAM reveals the saved carrier");
     const auto oldPitch = in.value(13);
@@ -2068,7 +2454,7 @@ void testScreen()
     tap(77, 76);
     // Exercise rising and falling tips, the mirrored scope, and successive
     // updates within a single segment. Keep the incremental surface intact.
-    for (int mode : {2, 4, 0, 1, 3})
+    for (int mode : {2, 4, 0, 1, 3, 5})
     {
         in.set(30, mode);
         in.set(9, 0);
@@ -2843,6 +3229,8 @@ int main(int argc, char** argv)
     testBlocks();
     testRouting();
     testVoicePitch();
+    testVocalist();
+    testPitchBend();
     testFutureMode();
     testEnvelopeAndHold();
     testVoices();

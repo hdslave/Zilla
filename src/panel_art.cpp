@@ -53,7 +53,7 @@ void label(Canvas& c, Rect r, const char* s, int height, Ink colour, int align)
 namespace
 {
 constexpr Ink seam = 0xff080b0c, edge = 0xff667074;
-constexpr Ink alloys[] = {0xff4d443a, 0xff35495c, 0xff44494d};
+constexpr Ink alloys[] = {0xff4d443a, 0xff35495c, 0xff44494d, 0xff50405c};
 
 // Horizontal brush marks stay registered across separately redrawn controls.
 void metal(Canvas& c, Rect r, Ink top, Ink bottom)
@@ -175,7 +175,7 @@ void keysLabel(Canvas& c, Rect r, const Finish& f, bool keys)
 
 void modeButton(Canvas& c, Rect t, const Finish& f, int i)
 {
-    constexpr const char* names[] = {"RETRO", "FUTURE", "ROBO"};
+    constexpr const char* names[] = {"RETRO", "FUTURE", "ROBO", "VOCALIST"};
     const bool on = f.family == i;
     const Rect b = inset(t, 1, 2);
     c.fill(t, f.base);
@@ -187,7 +187,7 @@ void modeButton(Canvas& c, Rect t, const Finish& f, int i)
     const Ink legend = on ? f.glass : f.text;
     const int h = std::min(15, t.h * 2 / 5);
     label(c, b, names[i], h, legend);
-    if (on && t.w >= 100)
+    if (on && t.w >= 100 && Canvas::textWidth(names[i], h) <= t.w - 38)
     {
         // A pair of inset grip marks distinguishes the selected rocker in monochrome.
         for (int side : {-1, 1})
@@ -408,7 +408,7 @@ namespace
 {
 constexpr auto finishes()
 {
-    std::array<std::array<Ink, 256>, 3> caps{};
+    std::array<std::array<Ink, 256>, FamilyCount> caps{};
     for (int i = 0; i < 256; ++i)
     {
         const auto rgb = [](int r, int g, int b) {
@@ -417,6 +417,7 @@ constexpr auto finishes()
         const int brass = i + std::max(0, i - 60) / 2;
         caps[Retro][i] = rgb(brass, brass * 85 / 100, brass * 65 / 100);
         caps[Future][i] = rgb(i + i / 7, i + i / 3, i + i / 2);
+        caps[Vocalist][i] = rgb(i + i / 3, i + i / 8, i + i / 2);
         const int steel = i < 89 ? i * 5 / 8 : i * 9 / 8 - 45;
         caps[Robo][i] = rgb(steel, steel + steel / 15, steel + steel / 11);
     }
@@ -439,7 +440,8 @@ void harness(Canvas& c, Rect r, const Finish& f, int index)
     if (d < 18)
         return;
     const bool wide = index % 2 == 0;
-    const Ink cable = f.family == Future ? 0xff3aaaca : f.family == Retro ? 0xffb87336 : 0xffdc5022;
+    const Ink cable = f.family == Future ? 0xff3aaaca : f.family == Retro ? 0xffb87336 :
+                      f.family == Vocalist ? 0xffb073e4 : 0xffdc5022;
     const Ink wires[] = {cable, 0xff4e595e, wide ? 0xffb09b72 : cable};
     const int drop = wide ? 5 : -5;
     const int shift = wide ? -4 : 4;

@@ -15,6 +15,8 @@ namespace
 {
 const ui::Finish& finish(int mode)
 {
+    if (mode == kVocalistMode)
+        return ui::style[ui::Vocalist];
     return ui::style[mode == 1 ? ui::Future : mode == 3 ? ui::Robo : ui::Retro];
 }
 
@@ -22,13 +24,13 @@ constexpr VocoderParam notes[] = {kNote, kNote2, kNote3, kNote4, kNote5};
 
 bool playable(int mode, bool delay, double carrier)
 {
-    return mode == 3 ? !delay : carrier == 0;
+    return mode == kVocalistMode || (mode == 3 ? !delay : carrier == 0);
 }
 
 // Slots 1+2 and 3+4 are the same parameters, in the same order, as the two pads.
 // IDs 0..5 remain the original remote pages when the editor is closed.
 constexpr clap_id empty = CLAP_INVALID_ID;
-enum { LiveRetro = 6, LiveFuture, LiveBoss, LiveLexicon, Inputs, RoboInput, Keyboard };
+enum { LiveRetro = 6, LiveFuture, LiveBoss, LiveLexicon, Inputs, RoboInput, Keyboard, LiveVocalist, VocalistKeys, VocalistInput, VocalistPads };
 constexpr RemotePage performance[] = {
     {"Retro", {kShift, kSharp, kAttack, kRelease, kDetail, kMix, empty, empty}},
     {"Future", {kShift, kSharp, kWidth, kDetail, kRelease, kMix, empty, empty}},
@@ -37,6 +39,10 @@ constexpr RemotePage performance[] = {
     {"Routing", {kModSrc, kCarSrc, kBalance, kGate, kLevel, kMix, empty, empty}},
     {"Robo input", {kModSrc, kGain, kGate, kTone, kDrive, kMix, empty, empty}},
     {"Keys", {kNote, kNote2, kNote3, kNote4, kNote5, kWave, empty, empty}},
+    {"Vocalist", {kNote, kGlide, kShift, kTone, kWidth, kMix, empty, empty}},
+    {"Keys", {kNote, kNote2, kNote3, kNote4, kNote5, kGlide, empty, empty}},
+    {"Vocalist input", {kModSrc, kGain, kGate, kTone, kDrive, kMix, empty, empty}},
+    {"Vocalist pads", {kFine, kGlide, kShift, kTone, kWidth, kMix, empty, empty}},
 };
 constexpr const char* banks[] = {"Live", "Vocoder", "Response", "Voice", "Output", "Chord", "Engine"};
 constexpr const char* pages[] = {"Knobs", "XY Pads", "Routing"};
@@ -52,6 +58,8 @@ VocoderParam stripParam(int mode, int i)
         return kMix;
     if (mode == 1)
         return i == 1 ? kAttack : kRelease;
+    if (mode == kVocalistMode)
+        return i == 1 ? kWidth : kGlide;
     return i == 1 ? kWidth : kDetail;
 }
 
@@ -100,7 +108,7 @@ struct Layout
         const int x = brand.x + brand.w + gap;
         return {x, header.y, (playable ? keys.x : modes.x) - gap - x, header.h};
     }
-    Rect mode(int i) const { return cell(modes, i, 3, gap); }
+    Rect mode(int i) const { return cell(modes, i, ui::FamilyCount, gap); }
     Rect tab(int i) const { return cell(navigation, i, 3, gap); }
     Rect bank(int i) const { return cell(bankRow, i, 7, gap); }
     Rect dial(int i) const
@@ -140,13 +148,15 @@ int VocoderScreen::bankId() const
     const int mode = int(v_.value(paramIndex(kMode)));
     const bool robo = mode == 3;
     if (slot_ >= 0)
-        return robo ? LiveBoss : Keyboard;
+        return robo ? LiveBoss : mode == kVocalistMode ? VocalistKeys : Keyboard;
     if (page_ == Routing)
-        return robo ? RoboInput : Inputs;
+        return robo ? RoboInput : mode == kVocalistMode ? VocalistInput : Inputs;
     if (page_ == Knobs && bank_)
         return bank_ - 1;
     if (robo)
         return v_.value(paramIndex(kRoboStyle)) > 0 ? LiveLexicon : LiveBoss;
+    if (mode == kVocalistMode)
+        return v_.liveInput() ? VocalistPads : LiveVocalist;
     return mode == 1 ? LiveFuture : LiveRetro;
 }
 
@@ -165,9 +175,9 @@ void VocoderScreen::reconcile()
     const int mode = int(v_.value(paramIndex(kMode)));
     const bool delay = mode == 3 && v_.value(paramIndex(kRoboStyle)) > 0;
     const int carrier = int(v_.value(paramIndex(kCarSrc)));
-    if (!playable(mode, delay, carrier) || (mode == 3 && slot_ > 0))
+    if (v_.liveInput() || !playable(mode, delay, carrier) || (mode == 3 && slot_ > 0))
         slot_ = -1;
-    if (mode == 3 && picker_ == 1)
+    if ((mode == 3 || mode == kVocalistMode) && picker_ == 1)
         picker_ = -1;
     if (mode == 2 || mode == 4)
         retroChoice_ = mode;
@@ -240,6 +250,7 @@ uint32_t VocoderScreen::paint(Canvas& c, bool full, sixteen_screen_rect_t* dirty
     const auto moved = [&](VocoderParam p) { return value(p) != shown_.v[paramIndex(p)]; };
     const int mode = int(value(kMode));
     const bool robo = mode == 3, delay = robo && value(kRoboStyle) > 0;
+    const bool vocal = mode == kVocalistMode, voiceOnly = robo || vocal;
     const int carrier = int(value(kCarSrc)), mod = int(value(kModSrc));
     const auto& f = finish(mode);
     full = full || !valid_ || moved(kMode) || (robo && moved(kRoboStyle)) ||
@@ -289,16 +300,15 @@ uint32_t VocoderScreen::paint(Canvas& c, bool full, sixteen_screen_rect_t* dirty
         c.setClip(canvas);
         ui::cabinet(c, canvas, l.navigation.y, f);
         ui::label(c, l.brand, "ZILLA", 15, f.text);
-        for (int i = 0; i < 3; ++i)
-        {
+        for (int i = 0; i < ui::FamilyCount; ++i)
             ui::modeButton(c, l.mode(i), f, i);
+        for (int i = 0; i < 3; ++i)
             ui::pageButton(c, l.tab(i), f, i, pages[i], slot_ < 0 && page_ == i);
-        }
     }
     // Give all seven bank buttons the full width. The meter fills the Keys
     // position too when this voice has no playable internal carrier.
-    const bool hasKeys = playable(mode, delay, carrier);
-    const bool resized = full || hasKeys != playable(mode, delay, int(shown_.v[paramIndex(kCarSrc)]));
+    const bool hasKeys = !v_.liveInput() && playable(mode, delay, carrier);
+    const bool resized = full || hasKeys != (!v_.liveInput() && playable(mode, delay, int(shown_.v[paramIndex(kCarSrc)])));
     const Rect meter = l.meter(hasKeys);
     const Rect leds = ui::inset(meter, 4, 4);
     paint(resized ? l.meter(false) : leds, resized || levels, [&](Rect r) {
@@ -312,7 +322,23 @@ uint32_t VocoderScreen::paint(Canvas& c, bool full, sixteen_screen_rect_t* dirty
         ui::spectrum(c, leds, f, now.level, mode == 2 ? 11 : mode == 4 ? 10 : 16,
                      resized ? nullptr : shown_.level);
     });
-    paint(l.models, mode == 1 && moved(kFutureVoice), [&](Rect r) {
+    paint(l.models, vocal ? moved(v_.liveInput() ? kModSrc : kNote) : mode == 1 && moved(kFutureVoice), [&](Rect r) {
+        if (vocal && v_.liveInput())
+        {
+            const char* labels[] = {"Line L+R", "Line L", "Line R"};
+            for (int i = 0; i < 3; ++i)
+                ui::key(c, cell(r, i, 3, l.gap), labels[i], mod == i, f);
+            return;
+        }
+        if (vocal)
+        {
+            char pitch[16];
+            format(kNote, pitch);
+            ui::key(c, cell(r, 0, 3, l.gap), "- Oct", false, f);
+            ui::key(c, cell(r, 1, 3, l.gap), pitch, true, f);
+            ui::key(c, cell(r, 2, 3, l.gap), "+ Oct", false, f);
+            return;
+        }
         constexpr const char* names[][2] = {{"MAM VF-11", "Moog 907"}, {"Glass", "Crystal"},
                                            {"BOSS VT-1", "Lexicon 41"}};
         for (int i = 0; i < 2; ++i)
@@ -413,16 +439,16 @@ uint32_t VocoderScreen::paint(Canvas& c, bool full, sixteen_screen_rect_t* dirty
     }
     else
     {
-        const bool changed = moved(kModSrc) || (!robo && moved(kCarSrc));
+        const bool changed = moved(kModSrc) || (!voiceOnly && moved(kCarSrc));
         for (int i = 0; i < 2; ++i)
-            paint(ui::half(l.sources, i), moved(i ? kCarSrc : kModSrc) && !(i && robo), [&](Rect r) {
+            paint(ui::half(l.sources, i), moved(i ? kCarSrc : kModSrc) && !(i && voiceOnly), [&](Rect r) {
                 char buf[32];
                 format(i ? kCarSrc : kModSrc, buf);
-                ui::source(c, r, f, i ? "Carrier" : "Modulator", i && robo ? "Off" :
-                           i && !carrier ? "Synth" : buf, !i || !robo);
+                ui::source(c, r, f, i ? "Carrier" : "Modulator", i && voiceOnly ? "Off" :
+                           i && !carrier ? "Synth" : buf, !i || !voiceOnly);
             });
-        const bool stereo = !robo && split(mod, carrier);
-        if (!robo)
+        const bool stereo = !voiceOnly && split(mod, carrier);
+        if (!voiceOnly)
         {
             paint(l.action(0), moved(kCarSrc), [&](Rect r) {
                 ui::key(c, r, carrier ? "Synth off" : "Synth on", !carrier, f);
@@ -432,22 +458,27 @@ uint32_t VocoderScreen::paint(Canvas& c, bool full, sixteen_screen_rect_t* dirty
         }
         else
             paint(l.action(0).unite(l.action(2)), false, [&](Rect r) {
-                ui::label(c, r, delay ? "LEXICON   /   VOICE DELAY" : "BOSS   /   PULSE EXCITER", 15, f.backlight);
+                ui::label(c, r, vocal ? "VOCALIST   /   LIVE PITCH" :
+                          delay ? "LEXICON   /   VOICE DELAY" : "BOSS   /   PULSE EXCITER", 15, f.backlight);
             });
         paint(l.action(3), moved(kMix), [&](Rect r) { ui::key(c, r, "Wet only", value(kMix) == 1, f); });
 
         paint(l.glass, false, [&](Rect r) { ui::display(c, r, l.badge(), f); });
-        paint(l.guide(), changed || moved(kMix) || (!robo && !carrier && (notesMoved || moved(kWave))), [&](Rect r) {
+        paint(l.guide(), changed || moved(kMix) || (!voiceOnly && !carrier && (notesMoved || moved(kWave))), [&](Rect r) {
             c.fill(r, f.glass);
-            const bool aux = mod >= 3 || (!robo && carrier >= 4);
-            const char* title = aux ? "AUX INPUT" : stereo ? "SEND FX   /   TWO TRACKS" :
-                                robo ? "SPEECH INPUT" : carrier ? "EXTERNAL CARRIER" : "INTERNAL CARRIER";
+            const bool aux = mod >= 3 || (!voiceOnly && carrier >= 4);
+            const char* title = aux ? "AUX INPUT" : v_.liveInput() ? "LINE IN   /   PLAY PADS" : stereo ? "SEND FX   /   TWO TRACKS" :
+                                voiceOnly ? "SPEECH INPUT" : carrier ? "EXTERNAL CARRIER" : "INTERNAL CARRIER";
             char info[64];
             if (aux)
                 std::snprintf(info, sizeof info, "Aux is silent in DriftOS");
+            else if (v_.liveInput() && !stereo)
+                std::snprintf(info, sizeof info, "Hold pads or send MIDI notes");
             else if (stereo)
                 std::snprintf(info, sizeof info, "PAN MOD %s   /   CAR %s", mod == 1 ? "LEFT" : "RIGHT",
                               mod == 1 ? "RIGHT" : "LEFT");
+            else if (vocal)
+                std::snprintf(info, sizeof info, "Sing one line and play Keys");
             else if (robo || carrier)
                 std::snprintf(info, sizeof info, "%s", robo ? "Robo uses only the modulator" : "Send split for two tracks");
             else
@@ -489,6 +520,7 @@ bool VocoderScreen::touch(int32_t phase, int32_t x, int32_t y)
     const auto value = [&](VocoderParam p) { return v_.value(paramIndex(p)); };
     const int mode = int(value(kMode)), carrier = int(value(kCarSrc)), mod = int(value(kModSrc));
     const bool robo = mode == 3, delay = robo && value(kRoboStyle) > 0;
+    const bool vocal = mode == kVocalistMode, voiceOnly = robo || vocal;
     const auto change = [&](VocoderParam id, double val) {
         if (value(id) != val)
             v_.editFromScreen(paramIndex(id), val, G::Single);
@@ -523,11 +555,36 @@ bool VocoderScreen::touch(int32_t phase, int32_t x, int32_t y)
                 page_ = static_cast<Page>(i);
                 return navigate();
             }
+        }
+        for (int i = 0; i < ui::FamilyCount; ++i)
             if (l.mode(i).contains(x, y))
             {
                 picker_ = -1;
-                return press(kMode, i == 0 ? retroChoice_ : i == 1 ? 1 : 3);
+                const int modes[] = {retroChoice_, 1, 3, kVocalistMode};
+                return press(kMode, modes[i]);
             }
+        if (vocal && l.models.contains(x, y))
+        {
+            if (v_.liveInput())
+            {
+                picker_ = -1;
+                for (int i = 0; i < 3; ++i)
+                    if (cell(l.models, i, 3, l.gap).contains(x, y))
+                        return press(kModSrc, i);
+                return navigate();
+            }
+            const int root = int(value(kNote));
+            if (cell(l.models, 1, 3, l.gap).contains(x, y))
+            {
+                picker_ = -1;
+                return selectSlot(0);
+            }
+            const int next = root + (x < l.models.x + l.models.w / 2 ? -12 : 12);
+            if (next < 24 || next > 96)
+                return navigate();
+            if (slot_ == 0)
+                base_ = std::clamp(next / 12 * 12, 24, 84);
+            return press(kNote, next);
         }
         for (int i = 0; i < 2; ++i)
             if (ui::half(l.models, i).contains(x, y))
@@ -538,7 +595,7 @@ bool VocoderScreen::touch(int32_t phase, int32_t x, int32_t y)
                     return press(kRoboStyle, i);
                 return press(kMode, i ? 4 : 2);
             }
-        if (playable(mode, delay, carrier) && l.keys.contains(x, y))
+        if (!v_.liveInput() && playable(mode, delay, carrier) && l.keys.contains(x, y))
         {
             picker_ = -1;
             return selectSlot(slot_ < 0 ? 0 : -1);
@@ -615,7 +672,7 @@ bool VocoderScreen::touch(int32_t phase, int32_t x, int32_t y)
         }
         else
         {
-            for (int i = 0; i < (robo ? 1 : 2); ++i)
+            for (int i = 0; i < (voiceOnly ? 1 : 2); ++i)
                 if (ui::half(l.sources, i).contains(x, y))
                 {
                     picker_ = i;
@@ -623,7 +680,7 @@ bool VocoderScreen::touch(int32_t phase, int32_t x, int32_t y)
                 }
             if (l.action(3).contains(x, y))
                 return press(kMix, 1);
-            if (!robo)
+            if (!voiceOnly)
             {
                 if (l.action(0).contains(x, y))
                     return press(kCarSrc, carrier ? 0 : external_);
@@ -695,10 +752,12 @@ bool VocoderScreen::selectorTurn(int32_t delta)
     if (picker_ >= 0)
         return false;
     const bool delay = v_.value(paramIndex(kMode)) == 3 && v_.value(paramIndex(kRoboStyle)) == 1;
-    const uint32_t i = paramIndex(delay ? kDelay : kShift);
+    const bool vocal = v_.value(paramIndex(kMode)) == kVocalistMode;
+    const uint32_t i = paramIndex(vocal && !v_.liveInput() ? kNote : delay ? kDelay : kShift);
     const double now = v_.value(i);
     const double step = delta > 0 ? 1.0 : delta < 0 ? -1.0 : 0.0;
-    const double next = delay ? std::clamp(now + step / 10, 4.0, 22.0) : std::clamp(now + step, -12.0, 12.0);
+    const auto& p = v_.param(i);
+    const double next = std::clamp(now + (delay ? step / 10 : step), p.min, p.max);
     if (next == now)
         return false;
     v_.editFromScreen(i, next, PluginBase::Gesture::Single);

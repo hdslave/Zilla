@@ -4,6 +4,24 @@ Use this page when changing the sound or reviewing a new preset. Start with one 
 
 The records below set the listening targets. The instrument manuals describe the functions and signal paths. Centre frequencies, pitch and time settings listed as Zilla choices are tuning decisions. None of these voices has been matched against a physical reference unit.
 
+## Pitch bend
+
+The DriftOS touch strip in PITCH mode and a MIDI pitch wheel bend the notes on a Zilla PLUGIN track. Classic 16, Future, MAM VF-11 and Moog 907 bend their built-in carrier chords. Robo Boss bends its lead and Vocalist bends the shifted voice or harmony. A MIDI wheel uses ±2 semitones. CLAP tuning values are in semitones, and DriftOS sends ±2. The wheel settles in about 3 ms independently of Glide.
+
+## Vocalist · live pitch shifting
+
+The target is the intimate, keyboard-shaped vocal on Daft Punk’s *Something About Us*. [Marc Edwards’ hardware comparisons](https://bjango.com/articles/daftpunkvocaleffects/#harmonisers) point to a MIDI-controlled harmonizer. The 2001 interview he quotes confirms that Daft Punk used a DigiTech Vocalist. The exact model, patch and processing chain for this song remain uncertain.
+
+The [Studio Vocalist EX manual](https://manuals.plus/m/cb3cb22af5b7320ef63e6cb456a96f1669817a5f0af26c9e7523df63bf9403ac_optim.pdf#page=17) calls the keyboard mode “Vocoder”. The keys specify the output pitches. The singer supplies the vowel, articulation and dynamics. The [portamento control](https://manuals.plus/m/cb3cb22af5b7320ef63e6cb456a96f1669817a5f0af26c9e7523df63bf9403ac_optim.pdf#page=30) softens the steps between pitches. [IVL’s published method](https://patents.google.com/patent/US6046395A/en) describes overlapping windows of the vocal, independent pitch and timbre control, and unshifted sibilants.
+
+Zilla locates recurring pulses in the voice and blends neighbouring cycles as the singer changes vowel shape. Two overlapping windows per note keep their timing when a new pitch estimate arrives. The detector can follow weaker pulses once it has a steady pitch. A bounded gain adjustment reduces level changes caused by shifting the voice while preserving the singer’s dynamics. High, unpitched consonants pass through once for the whole chord.
+
+Glide sets how fast a continuing voice changes notes. Shift changes how much of each vowel cycle fits inside a window. With Glide at zero, jump up an octave while holding a vowel. The new note should start immediately without a short squeak.
+
+Try Hold in the middle of a vowel. Keep playing the pads while you change the sound at the mic, then let go of Hold. Zilla blends the frozen cycle back into the live input over 3 ms. It finishes that blend before freezing again. Try the same move on an S sound to check the fade on unpitched consonants.
+
+**After Hours** starts with A3, 20 ms Glide, −0.9 semitone Shift, +0.8 dB Tone, 22% Drive, zero Width and full wet Mix. For the solo line, sing close to the mic at a fairly steady pitch and play a connected melody near your register. Leave the dry monitor off. Try the same line with a third above it for a harmony. Check that the sung vowels hold their notes through vibrato, the S sounds stay clear and the first pad stays in tune when the second joins. Large shifts and breathy or layered inputs can still sound uneven.
+
 ## 0.4.5 listening checks
 
 For a reference check start with Detail at zero. Use the same voice clip, note automation and starting phase on each build. Compare the unscaled stereo samples before matching playback levels. The two Future choir presets differ only in Future voice. GLASS and CRYSTAL also work with edited chords or external carriers.

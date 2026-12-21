@@ -22,7 +22,7 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 
 2. sp16plugins header and template parts (compiled in)
 -------------------------------------------------------
-`include/sixteen/screen-v1.h`, the plugin plumbing, canvas and font helpers, and the build files are derived from
+`include/sixteen/audio-input.h`, `include/sixteen/screen-v1.h`, the plugin plumbing, canvas and font helpers, and the build files are derived from
 hdslave/sp16plugins (MIT). Copyright (c) 2026 hdslave and the sp16plugins contributors. The full MIT text is in
 section 1.
 

@@ -1,12 +1,34 @@
-hdslave Zilla 0.4.5
-===================
+hdslave Zilla
+=============
 
 Formerly Syllable. Keep the file name Syllable.clap for saved projects.
-This panel uses the same sound and presets as the 0.4.5 sound lock.
-The panel lights are amber in Retro, cyan in Future and orange in Robo.
-Load Short Circuit and open XY Pads to play the delay. The left pad
-controls time and return. The right pad controls tone and drive.
+The panel lights are amber in Retro, cyan in Future, orange in Robo
+and violet in Vocalist.
 
+Vocalist / After Hours
+  On a PLUGIN track, use a host with org.sixteen.audio-input/1.
+  Load After Hours, select Line L or Line R, and sing one voice at
+  line level while holding pads in SCALE mode. Play up to five notes.
+  The last release silences the output. No THRU track is needed.
+  The PITCH strip or MIDI wheel bends the played notes in Vocalist,
+  Classic 16, Future, MAM VF-11, Moog 907 and Robo Boss. MIDI wheel
+  range is two semitones up or down.
+
+  For a fixed pitch, insert Zilla on a THRU track. Load After Hours.
+  Set Note or tap Keys. The selector steps by semitone. Add harmony
+  notes in Keys. Use Glide for a smooth slide and Shift for vowel colour.
+  For a solo, sing close to the mic and play around your own register.
+  After Hours starts fully wet with 20 ms Glide and no stereo widening.
+  Shift starts at -0.9 st. Try zero for a brighter vowel.
+  Hold freezes a vowel. The consonant path adds 16 ms at 44.1 kHz.
+  Vowel timing varies with your voice and the notes you play.
+  In hosts without the live instrument extension, use this effect route.
+
+Robo
+  Load Short Circuit and open XY Pads to play the delay. The left pad
+  controls time and return. The right pad controls tone and drive.
+
+Vocoder routing
 Send line-level speech to a THRU track. For a preamp on the left input,
 use LINE IN L and Mod src In L. Leave Carrier on Voice. For a synth on
 the right and speech on the left of a stereo input, load Send Split.
@@ -27,7 +49,7 @@ Routing
   channels each row uses. Tap the row to select it.
   Synth On uses the stored chord. Tap to switch to the previous external
   carrier (initially In R). Tap Synth Off to bring back the chord.
-  Robo uses only the modulator. Its carrier is shown as Off.
+  Robo and Vocalist use only the modulator. Carrier is shown as Off.
 
 Two tracks on DriftOS
   Put Zilla on a SEND FX slot. Send both tracks to that same slot.
@@ -79,6 +101,8 @@ XY Pads
   Future     Shift / Sharp     Width / Detail     Release
   Boss       Shift / Sharp     Note / Drive       Detail
   Lexicon    Delay / Return    Tone / Drive       Width
+  Vocalist   Fine / Glide      Shift / Tone       Width
+  In the Vocalist effect, Note takes the place of Fine.
 
   Turn the selector for Shift or Lexicon Delay. Push or tap Hold to
   sustain. Future has Attack and Release below the pads. Boss has C4

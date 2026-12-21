@@ -156,7 +156,7 @@ bool voiceNoteFromText(const char* t, double* out)
     return true;
 }
 
-const char* const kModeNames[] = {"Classic 16", "Future", "MAM VF-11", "Robo", "Moog 907"};
+const char* const kModeNames[] = {"Classic 16", "Future", "MAM VF-11", "Robo", "Moog 907", "Vocalist"};
 void modeText(double v, char* out, uint32_t size)
 {
     choiceText(kModeNames, v, out, size);
@@ -274,7 +274,7 @@ const ParamInfo kVocoderParams[kParamCount] = {
     {kNote4, "Note 4", 0, 84, 0, kAuto | CLAP_PARAM_IS_STEPPED, voiceNoteText, voiceNoteFromText},
     {kNote5, "Note 5", 0, 84, 0, kAuto | CLAP_PARAM_IS_STEPPED, voiceNoteText, voiceNoteFromText},
     {kGate, "Gate", 0, 1, 0.18, kAuto, units::percentText, units::percentFromText},
-    {kMode, "Mode", 0, 4, 2, kChoice, modeText, modeFromText},
+    {kMode, "Mode", 0, kVocalistMode, 2, kChoice, modeText, modeFromText},
     {kRoboStyle, "Robo", 0, 1, 0, kChoice, roboStyleText, roboStyleFromText},
     {kWidth, "Width", 0, 1, 0, kAuto, units::percentText, units::percentFromText},
     {kDelay, "Delay", 4, 22, 6.8, kAuto, delayText, delayFromText},
@@ -293,7 +293,8 @@ const RemotePage kVocoderPages[] = {
     {"Engine", {kMode, kGate, kRoboStyle, kWidth, kDelay, kReturn, kDelayVoice, kNone}},
 };
 
-const char* const kVocoderFeatures[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_STEREO,
+const char* const kVocoderFeatures[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_INSTRUMENT,
+                                        CLAP_PLUGIN_FEATURE_STEREO,
                                         "hdslave:vocoder", nullptr};
 } // namespace
 
@@ -307,7 +308,7 @@ const clap_plugin_descriptor_t kVocoderDescriptor = {
     "",
     "",
     "0.4.5",
-    "Analog and digital vocoding, a five-voice carrier and two robot voices",
+    "Analog and digital vocoding, robot voices and live vocal harmony",
     kVocoderFeatures};
 
 namespace
@@ -343,6 +344,15 @@ bool presetFromLocation(const clap_plugin_t* p, uint32_t kind, const char* locat
     return static_cast<Vocoder*>(PluginBase::from(p))->loadPreset(key);
 }
 const clap_plugin_preset_load_t kPresetLoadExt = {presetFromLocation};
+const clap_plugin_note_ports_t kNotePorts = {
+    [](const clap_plugin_t*, bool input) -> uint32_t { return input ? 1 : 0; },
+    [](const clap_plugin_t*, uint32_t index, bool input, clap_note_port_info_t* info) {
+        if (!input || index != 0 || !info)
+            return false;
+        *info = {0, CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI, CLAP_NOTE_DIALECT_CLAP, "Pitch"};
+        return true;
+    }
+};
 
 // Read just the selected port. The external carrier uses the same
 // choices offset by one, since carrier zero is the internal oscillator.
@@ -595,6 +605,8 @@ bool Vocoder::onActivate(double sampleRate)
         hpA3_ = static_cast<float>(g * g * a1);
         hpK_ = static_cast<float>(k);
     }
+    if (!vocalist_.prepare(static_cast<float>(sampleRate)))
+        return false;
     onReset();
     return true;
 }
@@ -656,7 +668,9 @@ void Vocoder::clearFilters()
     topMod_.clear();
     topCarrier_.clear();
     robot_ = {};
-    if (engineMode_ == 3)
+    if (engineMode_ == kVocalistMode)
+        vocalist_.reset();
+    if (engineMode_ == 3 || engineMode_ == kVocalistMode)
         tickCountdown_ = 0; // reconstruct the variable clock before the first sample on wake
     sideWrite_ = sideValid_ = sideTail_ = 0;
     sideBass_ = ensemble_ = 0;
@@ -689,6 +703,10 @@ void Vocoder::upgradeState(uint8_t, double* values)
 
 void Vocoder::onReset()
 {
+    guide_.reset(unsigned(0.003 * sampleRate_ / kControlFrames + 0.5));
+    std::fill_n(bends_, kVoices, 0.0f);
+    padGate_.setLength(static_cast<uint32_t>(sampleRate_ * 0.004));
+    padGate_.snap(0);
     delayT_.snap(valueOf(kDelay));
     returnT_.snap(valueOf(kReturn));
     widthS_.snap(valueOf(kWidth));
@@ -749,8 +767,38 @@ void Vocoder::onReset()
     tickCountdown_ = kControlFrames;
 }
 
+// Pad notes belong to this performance. Keep the panel chord intact for
+// effects, presets and return to the saved pitch in desktop hosts.
+void Vocoder::updatePlayedNotes(bool first)
+{
+    const bool held = guide_.key() != 0;
+    padGate_.setTarget(held ? 1.0f : 0.0f);
+    if (!held)
+    {
+        if (liveInput())
+            return; // finish the release at the played pitch, including bend
+        std::fill_n(bends_, kVoices, 0.0f);
+    }
+    const float lead = (held ? float(guide_.key()) : valueOf(kNote)) + valueOf(kFine) / 100;
+    if (first && liveInput())
+        pitchT_.snap(lead);
+    else
+        pitchT_.setTarget(lead);
+    Ramp* extra[] = {&pitch2T_, &pitch3T_, &pitch4T_, &pitch5T_};
+    const VocoderParam ids[] = {kNote2, kNote3, kNote4, kNote5};
+    for (unsigned i = 0; i < 4; ++i)
+        extra[i]->snap(held ? float(guide_.key(i + 1)) : valueOf(ids[i]));
+}
+
 void Vocoder::onParamChanged(uint32_t index, double value)
 {
+    const auto id = param(index).id;
+    if (guide_.key() && (id == kNote || id == kFine || (id >= kNote2 && id <= kNote5)))
+    {
+        if (id == kFine)
+            pitchT_.setTarget(guide_.key() + static_cast<float>(value) / 100);
+        return;
+    }
     switch (param(index).id)
     {
     case kModSrc: setRoute(modRoute_, static_cast<int>(value + 0.5)); break;
@@ -1025,7 +1073,11 @@ void Vocoder::controlTick()
     const float cutV = cutoffT_.fast();
     const float resV = resoT_.fast();
     const float toneV = toneT_.fast();
-    const float pitch = pitchT_.fast();
+    const float note = pitchT_.fast();
+    if (guide_.held())
+        for (unsigned i = 0; i < kVoices; ++i)
+            bends_[i] = guide_.stepBend(i);
+    const float pitch = note + bends_[0];
     const float detail = detailT_.fast();
     // Less output saturation in Future to keep the chord voices distinct.
     {
@@ -1041,7 +1093,7 @@ void Vocoder::controlTick()
         // Compare with the last completed design, then latch the new keys.
         if (engineMode_ == 0)
             updateBankCoefficients(shift, spread, sharp, tol);
-        else if (engineMode_ != 3)
+        else if (engineMode_ != 3 && engineMode_ != kVocalistMode)
             updateFutureBankCoefficients(shift, spread, sharp);
         lastShift_ = shift;
         lastSpread_ = spread;
@@ -1096,10 +1148,34 @@ void Vocoder::controlTick()
     if (engineMode_ != 0 || voiceCount_ > 1 || pitch2T_.value() > 0.5f || pitch3T_.value() > 0.5f ||
         pitch4T_.value() > 0.5f || pitch5T_.value() > 0.5f || !pitch2T_.settled() || !pitch3T_.settled() ||
         !pitch4T_.settled() || !pitch5T_.settled())
-        updateChordNotes(pitch);
+        updateChordNotes(note);
     if (engineMode_ == 3)
     {
         updateRoboControl();
+        return;
+    }
+    if (engineMode_ == kVocalistMode)
+    {
+        // Empty live keys release at the last played pitches. Fine follows
+        // the whole pad chord, including a key that stops being the newest.
+        const float fine = valueOf(kFine) / 100;
+        float notes[Vocalist::voices]{};
+        if (liveInput() || guide_.key())
+        {
+            for (unsigned i = 0; i < Vocalist::voices; ++i)
+                if (const int key = guide_.key(i))
+                    notes[i] = key + fine;
+        }
+        else
+        {
+            notes[0] = valueOf(kNote) + fine;
+            notes[1] = valueOf(kNote2);
+            notes[2] = valueOf(kNote3);
+            notes[3] = valueOf(kNote4);
+            notes[4] = valueOf(kNote5);
+        }
+        vocalist_.tune(notes, bends_, unsigned(units::glideSeconds(valueOf(kGlide)) * sampleRate_ / kControlFrames + 0.5),
+                       shift, gateT_.value());
         return;
     }
     // Keep the digital fundamental steady. Analogue chord notes wander
@@ -1482,12 +1558,13 @@ void Vocoder::updateChordNotes(float pitch)
             on = 1;
         const bool starting = on && !voiceOn_[v];
         voiceOn_[v] = on;
-        if (np != last || starting)
+        const float bent = note + bends_[v];
+        if (bent != last || starting)
         {
-            last = np;
+            last = bent;
             if (on != 0)
             {
-                const float f = 440.0f * std::exp2((note - 69.0f) / 12.0f);
+                const float f = 440.0f * std::exp2((bent - 69.0f) / 12.0f);
                 voiceInc_[v] = std::min(std::max(f / static_cast<float>(sampleRate_), 1.0e-5f), 0.45f);
             }
         }
@@ -1911,7 +1988,7 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
             }
 
             modBuf_[k] = engineMode_ == 2 ? mod * vf11CompGain_ : mod;
-            if (engineMode_ == 3 && roboStyle_ == 1)
+            if (engineMode_ == kVocalistMode || (engineMode_ == 3 && roboStyle_ == 1))
                 continue;
             // The Moog vocoder's DIRECT high channel: the program above the split (default 5.08 kHz) added to the
             // output, two cascaded Butterworth high-passes (24 dB/oct) so only the sibilant region gets through.
@@ -1940,10 +2017,14 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
         sibLpT_ = sibLpT;
         directPower_ = directPower;
         float direct = 0;
-        if (engineMode_ == 3)
+        if (engineMode_ == 3 || engineMode_ == kVocalistMode)
         {
-            processRobo(n);
-            // The robot has no analysis bank. Show recent output peaks
+            if (engineMode_ == kVocalistMode)
+                for (uint32_t k = 0; k < n; ++k)
+                    wetBuf_[k] = vocalist_.process(modBuf_[k], ring_, hold_);
+            else
+                processRobo(n);
+            // These voices have no analysis bank. Show recent output peaks
             // from left to right rather than unrelated filter levels.
             for (uint32_t k = 0; k < n; ++k)
                 robot_.peak = std::max(robot_.peak, std::fabs(wetBuf_[k]));
@@ -2052,6 +2133,16 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
             sideValid_ = sideTail_ = 0;
             sideBass_ = ensemble_ = 0;
         }
+        // Keep speech analysis warm between hits, but never leak monitored
+        // input (including the dry path) when the last pad is released.
+        if (liveInput())
+            for (uint32_t k = 0; k < n; ++k)
+            {
+                const float gain = padGate_.fast();
+                outL[pos + k] *= gain;
+                if (outR)
+                    outR[pos + k] *= gain;
+            }
         tickCountdown_ -= n;
         pos += n;
     }
@@ -2081,7 +2172,7 @@ void Vocoder::publishLevels()
             }
         }
     };
-    if (engineMode_ == 3)
+    if (engineMode_ == 3 || engineMode_ == kVocalistMode)
         publish([&](uint32_t i) { return robot_.scope[i] * 2.0f; });
     else if (engineMode_ == 0)
         publish([&](uint32_t i) { return bands_.sm2[i] * (i ? retroNorm_ : 1.0f) * 7.0f; });
@@ -2103,7 +2194,7 @@ void Vocoder::publishLevels()
 // Switching engines clears both the followers and the Robo tail counter.
 bool Vocoder::quietEnough() const
 {
-    if (sideTail_ || tail_ || hissGate_ != 0)
+    if (sideTail_ || tail_ || hissGate_ != 0 || (engineMode_ == kVocalistMode && vocalist_.active()))
         return false;
     if (engineMode_ == 0)
     {
@@ -2111,7 +2202,7 @@ bool Vocoder::quietEnough() const
             if (level >= 1e-5f)
                 return false;
     }
-    else if (engineMode_ != 3)
+    else if (engineMode_ != 3 && engineMode_ != kVocalistMode)
     {
         // The power detector settles before the VCAs. Test both.
         if (directPower_ > 1e-10f)
@@ -2164,6 +2255,21 @@ clap_process_status Vocoder::onProcess(const clap_process_t* p)
     const bool silentInput = silent(inL) && (inR == inL || silent(inR)) &&
                              (!auxL || (silent(auxL) && (auxR == auxL || silent(auxR))));
 
+    // Resolve simultaneous chord edits together. An off per note and
+    // a wildcard off must start the same release, on the same frame.
+    bool changed = false, first = false;
+    const auto handle = [&](const clap_event_header_t* e) {
+        if (paramEvent(e) || inputSource_ == SIXTEEN_INPUT_TRACK)
+            return;
+        if (!changed)
+            first = guide_.key() == 0;
+        changed |= guide_.event(e);
+    };
+    const auto applyNotes = [&] {
+        if (changed)
+            updatePlayedNotes(first);
+        changed = false;
+    };
     // Idle: silent input and envelopes already down. Freeze everything (the oscillator phase too) and let the host
     // stop calling process. Both a host that keeps calling and one that sleeps from here sound identical on wake.
     if (silentInput && quietEnough() && switchFade_ <= 0)
@@ -2174,15 +2280,38 @@ clap_process_status Vocoder::onProcess(const clap_process_t* p)
             if (outR)
                 outR[i] = 0.0f;
         }
-        slices(p, [](uint32_t, uint32_t) {}, [&](const clap_event_header_t* e) { paramEvent(e); });
+        slices(p, [](uint32_t, uint32_t) {}, handle);
+        applyNotes();
+        padGate_.snap(guide_.key() ? 1.0f : 0.0f);
         clearFilters();
         publishLevels();
         return CLAP_PROCESS_SLEEP;
     }
 
     slices(p, [&](uint32_t from, uint32_t to) {
+        applyNotes();
+        // Anchor the pitch detector to the first audible frame. A zero
+        // prefix can be a separate sleeping call or part of this one.
+        if (engineMode_ == kVocalistMode && vocalist_.empty() && switchFade_ <= 0)
+        {
+            const uint32_t begin = from;
+            while (from < to && std::fabs(inL[from]) <= 1e-6f && std::fabs(inR[from]) <= 1e-6f &&
+                   (!auxL || (std::fabs(auxL[from]) <= 1e-6f && std::fabs(auxR[from]) <= 1e-6f)))
+            {
+                outL[from] = 0;
+                if (outR)
+                    outR[from] = 0;
+                ++from;
+            }
+            if (from != begin)
+            {
+                padGate_.snap(guide_.key() ? 1.0f : 0.0f);
+                tickCountdown_ = 0;
+            }
+        }
         renderSpan(from, to, inL, inR, auxL, auxR, outL, outR);
-    }, [&](const clap_event_header_t* e) { paramEvent(e); });
+    }, handle);
+    applyNotes();
 
     publishLevels();
     return CLAP_PROCESS_CONTINUE;
@@ -2225,6 +2354,17 @@ const void* Vocoder::onExtension(const char* id)
 {
     if (! std::strcmp(id, CLAP_EXT_PRESET_LOAD) || ! std::strcmp(id, CLAP_EXT_PRESET_LOAD_COMPAT))
         return &kPresetLoadExt;
+    if (!std::strcmp(id, CLAP_EXT_NOTE_PORTS))
+        return &kNotePorts;
+    if (!std::strcmp(id, SIXTEEN_EXT_AUDIO_INPUT))
+    {
+        static const sixteen_plugin_audio_input_t input = {
+            sizeof(sixteen_plugin_audio_input_t), SIXTEEN_AUDIO_INPUT_VERSION,
+            [](const clap_plugin_t* p, uint32_t source) {
+                static_cast<Vocoder*>(PluginBase::from(p))->inputSource_ = source;
+            }};
+        return &input;
+    }
     if (! std::strcmp(id, SIXTEEN_EXT_SCREEN))
         return &VocoderScreen::kVersion2;
     if (! std::strcmp(id, SIXTEEN_EXT_SCREEN_V1))

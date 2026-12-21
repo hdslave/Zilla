@@ -7,7 +7,7 @@ namespace syl::panel
 {
 using Ink = uint32_t;
 
-enum Family { Retro, Future, Robo };
+enum Family { Retro, Future, Robo, Vocalist, FamilyCount };
 struct Finish
 {
     Family family;
@@ -19,7 +19,8 @@ constexpr Ink black = 0xff050709, white = 0xfff0f3f0, silver = 0xffb1babc;
 constexpr Finish style[] = {
     {Retro,  0xffffdfa0, 0xffffb34c, 0xffb67630, 0xff151412, 0xfff3ead9, 0xffffca75, 0xff0e0e0c, 0xffffe6b7},
     {Future, 0xffc7ffff, 0xff5de5ed, 0xff208ca6, 0xff0e161f, 0xffe6f2fc, 0xff85f6fa, 0xff06121c, 0xffccfaff},
-    {Robo,   0xffffce9e, 0xffff7540, 0xffcc481e, 0xff121518, 0xffeceff0, 0xffff925f, 0xff0a0e10, 0xffffd8af}
+    {Robo,   0xffffce9e, 0xffff7540, 0xffcc481e, 0xff121518, 0xffeceff0, 0xffff925f, 0xff0a0e10, 0xffffd8af},
+    {Vocalist, 0xfff1dcff, 0xffce9aff, 0xff9458cd, 0xff18131e, 0xfff9efff, 0xffddb7ff, 0xff100b18, 0xffeddaff}
 };
 
 void pageButton(Canvas& c, Rect r, const Finish& f, int index, const char* name, bool on);

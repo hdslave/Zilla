@@ -11,7 +11,9 @@
 #include "canvas.h"
 #include "dsp.h"
 #include "plugin_base.h"
+#include "vocalist.h"
 
+#include <sixteen/audio-input.h>
 #include <sixteen/screen-v1.h>
 
 #include <atomic>
@@ -60,6 +62,7 @@ enum VocoderParam : clap_id
     kFutureVoice,
     kDetail
 };
+constexpr int kVocalistMode = 5;
 constexpr uint32_t kParamCount = kDetail;
 inline uint32_t paramIndex(VocoderParam id)
 {
@@ -141,6 +144,7 @@ class Vocoder final : public PluginBase
     static constexpr uint32_t kLpfMask[4] = {0xFFFFFFFFu, 0u, 0u, 0u}; // lane 0 of group 0 is the band-0 low-pass
     static constexpr uint32_t kControlFrames = 16; // the control rate: envelopes, tuning and the bank coefficients
 
+    bool liveInput() const { return inputSource_ == SIXTEEN_INPUT_EXTERNAL; }
     VocoderScreen& screen() { return screen_; }
     bool loadPreset(const char* key); // [main]
     uint8_t bandLevel(uint32_t band) const
@@ -248,7 +252,7 @@ class Vocoder final : public PluginBase
     float sm2Coef_ = 0.02f;     // a second smoothing pole (fixed 1 ms): more ripple trim, negligible cost
     int hissMode_ = 1;          // 0 Buzz, 1 Hiss+Buzz, 2 Hiss (the Moog front-panel HISS/BUZZ mode)
     // Saved Mode values. Classic 16 remains available to existing sessions and presets.
-    int engineMode_ = 2; // 0 Classic, 1 Future, 2 MAM, 3 Robo, 4 Moog 907
+    int engineMode_ = 2; // 0 Classic, 1 Future, 2 MAM, 3 Robo, 4 Moog 907, 5 Vocalist
     // Hiss/Buzz discriminator and pink-noise generator (Bode 7702): the analyzer's upper bands against all
     // sixteen decide voiced "buzz" (external carrier) vs unvoiced "hiss" (pink noise), which replaces the
     // carrier input of the synthesis VCAs in Hiss+Buzz mode.
@@ -407,7 +411,7 @@ class Vocoder final : public PluginBase
         return 1 + detailT_.value() * (focus * (0.62f + 0.85f * onset) - 0.19f);
     }
     // The short delay is logically emptied by resetting valid, with no bulk clear in process().
-    static constexpr uint32_t kRing = 4096;
+    static constexpr uint32_t kRing = Vocalist::ringSize;
     float ring_[kRing] {};
     struct Robot
     {
@@ -437,6 +441,12 @@ class Vocoder final : public PluginBase
         uint32_t tail = 0;
     } sideTargets_;
     bool sideTargetsDirty_ = true;
+    Vocalist vocalist_;
+    PitchGuide guide_;
+    uint32_t inputSource_ = SIXTEEN_INPUT_NONE;
+    Ramp padGate_;
+    float bends_[kVoices]{};
+    void updatePlayedNotes(bool first);
 };
 
 } // namespace syl
