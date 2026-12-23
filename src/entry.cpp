@@ -8,7 +8,7 @@
 
 namespace
 {
-const clap_plugin_descriptor_t* const kPlugins[] = {&syl::kVocoderDescriptor};
+const clap_plugin_descriptor_t* const kPlugins[] = {&zilla::kVocoderDescriptor};
 constexpr uint32_t kPluginCount = sizeof kPlugins / sizeof kPlugins[0];
 
 uint32_t pluginCount(const clap_plugin_factory_t*)
@@ -27,8 +27,8 @@ const clap_plugin_t* createPlugin(const clap_plugin_factory_t*, const clap_host_
 {
     if (! host || ! id || ! clap_version_is_compatible(host->clap_version))
         return nullptr;
-    if (! std::strcmp(id, syl::kVocoderDescriptor.id))
-        return syl::createVocoder(host);
+    if (! std::strcmp(id, zilla::kVocoderDescriptor.id))
+        return zilla::createVocoder(host);
     return nullptr;
 }
 
@@ -48,7 +48,7 @@ const void* entryFactory(const char* id)
         return &kPluginFactory;
     if (! std::strcmp(id, CLAP_PRESET_DISCOVERY_FACTORY_ID) ||
         ! std::strcmp(id, CLAP_PRESET_DISCOVERY_FACTORY_ID_COMPAT))
-        return &syl::kPresetDiscoveryFactory;
+        return &zilla::kPresetDiscoveryFactory;
     return nullptr;
 }
 } // namespace

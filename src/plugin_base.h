@@ -21,7 +21,7 @@
 #include <atomic>
 #include <cstdint>
 
-namespace syl
+namespace zilla
 {
 
 // One parameter, as the host sees it. Projects and presets store the id: never change or reuse one.
@@ -190,4 +190,4 @@ template <class Render, class Handle> void PluginBase::slices(const clap_process
         render(frame, frames);
 }
 
-} // namespace syl
+} // namespace zilla

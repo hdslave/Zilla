@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// A small host that runs Syllable's process() in a loop between two marker functions, so the QEMU instruction
+// A small host that runs Zilla's process() in a loop between two marker functions, so the QEMU instruction
 // counter (qemu-callback-count.c) can report the guest instructions one 64-frame callback costs on Cortex-A9.
 #include <clap/clap.h>
 

@@ -1,6 +1,6 @@
 # hdslave Zilla
 
-Zilla is a playable vocal processor and track effect for the TORAIZ SP-16. It has four performance modes and 26 factory patches. It began as Syllable and keeps that plug-in ID, its parameter IDs and its presets.
+Zilla is a playable vocal processor and track effect for the TORAIZ SP-16. It has four performance modes and 26 factory patches. Its plug-in ID, parameter IDs and presets are still those of the first release.
 
 ## Play Vocalist
 
@@ -223,7 +223,7 @@ sp16plugins-check --zip build-unit/Zilla-<version>-SP-16.zip
 For the full conformance run of the unit build under `qemu-arm -cpu cortex-a9`, cross-build `sp16plugins-check` with
 the same toolchain file and run it with `--unit` (as the sp16plugins guide describes).
 
-The test host covers routing, control changes across irregular block boundaries, state recall, stereo fold-down, headroom, pitch and formants, delay tails, Hold, and both panel versions. The test signal and meter images are software fixtures. The optional bench takes a file name, callback count and preset key, for example `syllable-bench ./Zilla.clap 160 glass-choir`. Append `--detail` for 75% Detail.
+The test host covers routing, control changes across irregular block boundaries, state recall, stereo fold-down, headroom, pitch and formants, delay tails, Hold, and both panel versions. The test signal and meter images are software fixtures. The optional bench takes a file name, callback count and preset key, for example `zilla-bench ./Zilla.clap 160 glass-choir`. Append `--detail` for 75% Detail.
 
 ### Sound lock and emulated cost
 
@@ -232,8 +232,8 @@ The optimized build keeps the 0.4.5 sound, control IDs, preset keys, panel and s
 Run the reference checks from the repository root. The SP-16 command runs inside the unit toolchain image with QEMU. The Apple Silicon command uses the Mac build.
 
 ```sh
-python3 tests/check-audio.py sp16 build-unit/syllable-bench build-unit/Zilla.clap
-python3 tests/check-audio.py mac-arm64 build/syllable-bench build/Zilla.clap
+python3 tests/check-audio.py sp16 build-unit/zilla-bench build-unit/Zilla.clap
+python3 tests/check-audio.py mac-arm64 build/zilla-bench build/Zilla.clap
 ```
 
 Each platform has 85 stereo references captured from the original 0.4.5 packages. The CLAP host hashes each float word outside the cost markers. The factory set covers the original 25 presets at both 0% and 75% Detail. Additional cases include `--cold` for the first active callback, `--sweep` for Shift and note changes seven frames into a block, and `--split=N` for unchanged Mix events N frames apart. The two platforms have separate reference columns because their filter sums use different arithmetic paths.

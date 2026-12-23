@@ -6,7 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 
-namespace syl
+namespace zilla
 {
 
 void installGlue(clap_plugin_t& p); // the CLAP entry points, at the end of this file
@@ -43,7 +43,7 @@ void PluginBase::setScreenBank(const RemotePage* bank, clap_id id)
 
 int PluginBase::indexOf(clap_id id) const
 {
-    // Syllable has contiguous IDs starting at one. Validate the mapping
+    // Zilla has contiguous IDs starting at one. Validate the mapping
     // so a later parameter reorder still uses the general lookup.
     const uint32_t index = id - 1u;
     if (index < def_.paramCount && def_.params[index].id == id)
@@ -498,4 +498,4 @@ void installGlue(clap_plugin_t& p)
     p.on_main_thread = Glue::onMainThread;
 }
 
-} // namespace syl
+} // namespace zilla

@@ -9,7 +9,7 @@
 #include <cstring>
 #include <new>
 
-namespace syl
+namespace zilla
 {
 
 // Values in parameter-id order: Mod src, Carrier, Shift, Spread, Sharp, Mix, Attack, Release, Hold, Sibilance,
@@ -102,12 +102,12 @@ bool providerMetadata(const clap_preset_discovery_provider_t*, uint32_t kind, co
 {
     if (kind != CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN || location != nullptr)
         return false;
-    const clap_universal_plugin_id_t syl = {"clap", kVocoderDescriptor.id};
+    const clap_universal_plugin_id_t plugin = {"clap", kVocoderDescriptor.id};
     for (uint32_t i = 0; i < kVocoderPresetCount; ++i)
     {
         if (! receiver->begin_preset(receiver, kVocoderPresets[i].name, kVocoderPresets[i].key))
             break; // the host wants no more
-        receiver->add_plugin_id(receiver, &syl);
+        receiver->add_plugin_id(receiver, &plugin);
         receiver->set_flags(receiver, CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT);
     }
     return true;
@@ -145,4 +145,4 @@ const clap_preset_discovery_provider_t* factoryCreate(const clap_preset_discover
 
 const clap_preset_discovery_factory_t kPresetDiscoveryFactory = {factoryCount, factoryDescriptor, factoryCreate};
 
-} // namespace syl
+} // namespace zilla

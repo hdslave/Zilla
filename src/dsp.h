@@ -8,7 +8,7 @@
 #include <cmath>
 #include <cstdint>
 
-namespace syl
+namespace zilla
 {
 
 constexpr float kPi = 3.14159265358979f;
@@ -119,4 +119,4 @@ inline float softSat(float z)
     return z * p;
 }
 
-} // namespace syl
+} // namespace zilla

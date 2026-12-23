@@ -9,7 +9,7 @@
 #include <arm_neon.h>
 #endif
 
-namespace syl
+namespace zilla
 {
 
 Rect Rect::intersect(const Rect& o) const
@@ -253,4 +253,4 @@ void Canvas::knob(int cx, int cy, int radius, const uint32_t* palette)
     }
 }
 
-} // namespace syl
+} // namespace zilla

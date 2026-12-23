@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// Zilla, formerly Syllable. Projects still find the plug-in by its original ID.
+// Zilla. Projects find the plug-in by its ID, which has been the same since the first release.
 // The DSP lives in Vocoder::renderSpan / processSegment. The CLAP glue
 // is the sp16plugins template's, shared by plugin_base.cpp.
 //
@@ -32,7 +32,7 @@
 #endif
 #endif
 
-namespace syl
+namespace zilla
 {
 
 // ---- What the host sees ---------------------------------------------------------------------------------------
@@ -2372,4 +2372,4 @@ const void* Vocoder::onExtension(const char* id)
     return nullptr;
 }
 
-} // namespace syl
+} // namespace zilla

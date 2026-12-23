@@ -3,7 +3,7 @@
 
 #include "canvas.h"
 
-namespace syl::panel
+namespace zilla::panel
 {
 using Ink = uint32_t;
 
@@ -53,4 +53,4 @@ void pad(Canvas& c, Rect r, const Finish& f, const char* names[2], const char* v
          double x, double y, bool down, bool notes, bool upper);
 Rect rail(Rect r);
 void slider(Canvas& c, Rect r, const Finish& f, const char* name, const char* str, double value);
-} // namespace syl::panel
+} // namespace zilla::panel

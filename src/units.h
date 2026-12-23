@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// How Syllable's parameters turn the value the host stores (usually 0..1) into what you hear and read. A parameter
+// How Zilla's parameters turn the value the host stores (usually 0..1) into what you hear and read. A parameter
 // that is not a level or a choice stores 0..1 and maps it through a curve, so each encoder step changes it evenly
 // by ear: the host steps the stored value in a straight line (SPEC 6, Parameters and the encoders).
 #pragma once
@@ -10,7 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 
-namespace syl::units
+namespace zilla::units
 {
 
 inline float gain(double db)
@@ -262,4 +262,4 @@ inline bool noteFromText(const char* text, double* out)
     return true;
 }
 
-} // namespace syl::units
+} // namespace zilla::units

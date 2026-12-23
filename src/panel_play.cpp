@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cstdio>
 
-namespace syl::panel
+namespace zilla::panel
 {
 Rect choice(Rect r, int i, bool carrier)
 {
@@ -169,4 +169,4 @@ void keyboard(Canvas& c, Rect r, const Finish& f, const int notes[], int slot, i
         if (natural[i + 1] - natural[i] == 2 && (repaint[i] || repaint[i + 1] || changed(base + natural[i] + 1)))
             drawKey(ebony(bed, i), base + natural[i] + 1, true);
 }
-} // namespace syl::panel
+} // namespace zilla::panel

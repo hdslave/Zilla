@@ -7,7 +7,7 @@
 
 #include <cstdint>
 
-namespace syl
+namespace zilla
 {
 
 struct Rect
@@ -43,4 +43,4 @@ class Canvas
     Rect clip_;
 };
 
-} // namespace syl
+} // namespace zilla

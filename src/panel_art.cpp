@@ -6,7 +6,7 @@
 #include <cmath>
 #include <cstdio>
 
-namespace syl::panel
+namespace zilla::panel
 {
 Ink mix(Ink a, Ink b, int amount)
 {
@@ -693,4 +693,4 @@ void slider(Canvas& c, Rect r, const Finish& f, const char* name, const char* st
     c.fill({pos - 1, bar.y - cap + 2, 3, 2 * cap - 1}, black);
     c.fill({pos, bar.y - cap + 3, 1, 2 * cap - 3}, f.light);
 }
-} // namespace syl::panel
+} // namespace zilla::panel

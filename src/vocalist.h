@@ -5,7 +5,7 @@
 #include <clap/clap.h>
 #include <memory>
 
-namespace syl
+namespace zilla
 {
 // The pitch guide is separate from the saved keyboard. It survives quiet
 // gaps between words, but never edits a parameter or enters a saved patch.
@@ -99,4 +99,4 @@ class Vocalist
     unsigned stride_ = 11, delay_ = 706, fadeFrames_ = 0;
     float fadeStep_ = 0, edge_ = 0, edgeStep_ = 0;
 };
-} // namespace syl
+} // namespace zilla

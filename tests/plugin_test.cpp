@@ -51,7 +51,7 @@ const void* getExtension(const clap_host_t*, const char* id)
         return &kRemoteHost;
     return nullptr;
 }
-const clap_host_t kHost{CLAP_VERSION_INIT, nullptr, "syllable-test", "test", "", "1", getExtension, noop, noop, noop};
+const clap_host_t kHost{CLAP_VERSION_INIT, nullptr, "zilla-test", "test", "", "1", getExtension, noop, noop, noop};
 
 const clap_plugin_entry_t* gEntry = nullptr;
 const clap_plugin_factory_t* gFactory = nullptr;
@@ -112,7 +112,7 @@ struct Instance
     Instance()
     {
         p = gFactory->create_plugin(gFactory, &kHost, "com.hdslave.syllable");
-        check(p != nullptr, "create Syllable");
+        check(p != nullptr, "create Zilla");
         check(p->init(p), "init");
         params = static_cast<const clap_plugin_params_t*>(p->get_extension(p, CLAP_EXT_PARAMS));
         state = static_cast<const clap_plugin_state_t*>(p->get_extension(p, CLAP_EXT_STATE));
@@ -3173,7 +3173,7 @@ void testLevels()
     }
     // Demo 4: "Intergalactic, planetary / planetary, intergalactic" through the VF-11 bank
     // (internal saw and the eleven-channel bank), sung by
-    // Syllable's Moog simulation. The chant modulator syllabifies the words with plosive attacks and
+    // Zilla's Moog simulation. The chant modulator syllabifies the words with plosive attacks and
     // sibilant tails; the carrier note is held low and steady like the original's internal oscillator.
     {
         const size_t chantFrames = 44100 * 9;

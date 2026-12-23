@@ -1,4 +1,4 @@
-# Syllable 0.1 engineering archive
+# Zilla 0.1 engineering archive
 
 These original design notes and measurements describe the earlier builds. Some tunings and test methods changed in 0.2. See the [current guide](../README.md) for the new signal path, controls and validation.
 
@@ -22,7 +22,7 @@ These original design notes and measurements describe the earlier builds. Some t
   sweep including the trimmed low-pass band is −10.1 .. +1.0 dB, 11.1 dB); before the polarity fix the same sweep
   spanned 15.2 dB.
 - **Bode/Moog VCA-before-filter synthesis**: the Bode 7702 manual puts the 16 VCAs *before* the 16 synthesizer
-  band-passes, not after them. Syllable multiplies the carrier by the band envelope (and constant band gain)
+  band-passes, not after them. Zilla multiplies the carrier by the band envelope (and constant band gain)
   at the input of the synthesis filters, so after a syllable closes the high-Q filters ring naturally instead of
   being cut off at the VCA. The attack half-rise moves from 12.5 ms to 15.0 ms (slow 39.9 → 42.4 ms) because the
   filters build up their ringing as they do in the analog unit; the steady-state coherent sweep is unchanged.
@@ -125,8 +125,8 @@ multiply-add (VFPv4 is not legal). A 64-frame callback at 44.1 kHz is 1.45 ms.
   revision 11, more than offset by the `kv⁴` gain fold keeping the bank below revision 8.
   The cost is per call regardless of block size. No allocation, locking or file access happens in
   `process`. Reproduce: build `build-unit` with the toolchain file, read the addresses of `bench_begin` / `bench_end`
-  with `arm-linux-gnueabi-nm build-unit/syllable-bench`, and run
-  `qemu-arm -cpu cortex-a9 -L /opt/sp16/sysroot -plugin <qemu-callback-count.so>,begin=<addr>,end=<addr> ./build-unit/syllable-bench ./build-unit/Syllable.clap 64`
+  with `arm-linux-gnueabi-nm build-unit/zilla-bench`, and run
+  `qemu-arm -cpu cortex-a9 -L /opt/sp16/sysroot -plugin <qemu-callback-count.so>,begin=<addr>,end=<addr> ./build-unit/zilla-bench ./build-unit/Zilla.clap 64`
   (`tests/bench.cpp` is the marker harness).
 - This is an emulator instruction count, not a measurement on a physical SP-16. On the unit, real-time headroom
   also depends on caches, the bus and the other threads; that timing has not been measured.
@@ -135,7 +135,7 @@ multiply-add (VFPv4 is not legal). A 64-frame callback at 44.1 kHz is 1.45 ms.
 
 On this Mac (2026-12-18, revision 25), with `sp16plugins` at `7e9603d` and `sp16plugins-check 0.2.0`:
 
-- Desktop build (Apple clang, arm64): `sp16plugins-check -j 3 build/Syllable.clap` —
+- Desktop build (Apple clang, arm64): `sp16plugins-check -j 3 build/Zilla.clap` —
   **25 passed, 0 failed, 0 warnings, 1 skipped** (the skipped group is `notes`, which applies to instruments;
   a vocoder effect has no note port). Block sizes 1, 37, random and 1..64 against 64 are **bit-identical**. The
   kit's sleep modes (SLEEP, CONTINUE_IF_NOT_QUIET, TAIL, CONTINUE) wake with **bit-identical** output. Both screen
@@ -145,7 +145,7 @@ On this Mac (2026-12-18, revision 25), with `sp16plugins` at `7e9603d` and `sp16
   only `clap_entry` exported, only `libc`, `libm` and `ld-linux.so.3` needed.
 - Unit build under `qemu-arm -cpu cortex-a9`: `sp16plugins-check --unit` — **34 passed, 0 failed, 0 warnings,
   1 skipped**, including the binary checks above and the same bit-identical block and sleep results.
-- `syllable-plugin-test` (this repo's test host) passes on the desktop and, cross-built, under `qemu-arm` (ALL OK,
+- `zilla-plugin-test` (this repo's test host) passes on the desktop and, cross-built, under `qemu-arm` (ALL OK,
   40 s): metadata and parameter text (including `NN% Buzz` / `Balanced` / `NN% Hiss`), state and presets,
   block-size invariance, all six modulator and seven carrier routings differing pairwise, aux input driving the
   vocoder, note tracking (C3 vs D#3 on 130.8/155.6 Hz: 0.0000/0.0000 and 0.0001/0.0000), five-voice chord (weakest chord tone 1.154e-6 vs monophonic E4 1.786e-9; RMS mono 0.0767, chord 0.0646), Future mode (gate-open RMS 0.3221 vs gate-closed 0.0993; band separation 70,886x; dynamics: -20 dB input -> 0.21x output; highs follow unvoiced content; Attack fast/slow 2.5/15.0 ms; Release tail short 0.0000 vs long 0.1063; Sharp leakage 8.4x lower at 100 %), VF11 mode (voiced RMS 0.3753 vs Future 0.3608; VUD noise power 37x Future on an 8 kHz modulator; 1-frame and random blocks bit-identical; preset vf11-11 rms 0.124 peak 0.847), Robo mode (Boss: normalised autocorrelation at the 110 Hz robot period 1.000 for both 220 Hz and 330 Hz inputs, vs -0.167 at the 220 Hz input period - the pitch is fixed by Note; Lexicon: RMS 0.418 with the dry pitch intact; 1-frame blocks bit-identical in both styles), Attack (half-rise 15.0 ms
@@ -181,7 +181,7 @@ On this Mac (2026-12-18, revision 25), with `sp16plugins` at `7e9603d` and `sp16
 
 - **No physical SP-16 and no DriftOS session**: the plug-in has not been loaded on the unit or in DriftOS, its panel
   has not been drawn by a host, and no audio has been listened to by ear. The demo files in `docs/demo/` (AAC
-  copies of WAVs written by `syllable-plugin-test` into `build/`: a synthetic talk-like modulator with a pitch
+  copies of WAVs written by `zilla-plugin-test` into `build/`: a synthetic talk-like modulator with a pitch
   contour and light aspiration through `Classic 16` as a chorale (five voices holding C – Am – F – G chords,
   gliding between them, ending in a pitch-bent C hold), the same
   modulator through the `Send Split` routing with a saw melody as carrier, 1.6 s of each preset plus a
@@ -215,7 +215,7 @@ On this Mac (2026-12-18, revision 25), with `sp16plugins` at `7e9603d` and `sp16
   that "exactly correspond" to the analyzer's (the analyzer takes its envelope before the VCA); the manual also
   describes a built-in pink-noise generator and a voice-activated Hiss/Buzz discriminator (unvoiced "s" sounds
   gate noise into the carrier input and open the 5080–15000 Hz bypass in switched mode; voiced sounds gate the
-  external carrier). Syllable implements the VCA-before-filter order, the pink-noise carrier gate and the
+  external carrier). Zilla implements the VCA-before-filter order, the pink-noise carrier gate and the
   switched 5080–15000 Hz bypass (gated by the same discriminator, at the manual `Sibilance` level); `Hiss`
   sums the synthesized noise bands and the gated bypass, `Hiss+Buzz` both with Balance acting on the carrier
   and noise/direct gains entering the VCAs, and `Buzz` suppresses all hiss.

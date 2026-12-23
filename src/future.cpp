@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Syllable's single-stage banks share filter arithmetic and storage. Each
+// Zilla's single-stage banks share filter arithmetic and storage. Each
 // instrument has its own centres, envelope timing and excitation path.
 #include "vocoder.h"
 
@@ -14,7 +14,7 @@
 #endif
 #endif
 
-namespace syl
+namespace zilla
 {
 
 void Vocoder::updateFutureBankCoefficients(float shift, float spread, float sharp)
@@ -425,4 +425,4 @@ void Vocoder::processSegmentFuture(const float* mod, const float* carrier, float
 }
 
 
-} // namespace syl
+} // namespace zilla

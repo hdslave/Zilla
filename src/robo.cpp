@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace syl
+namespace zilla
 {
 
 void Vocoder::updateRoboControl()
@@ -214,4 +214,4 @@ void Vocoder::processRobo(uint32_t n)
     }
 }
 
-} // namespace syl
+} // namespace zilla

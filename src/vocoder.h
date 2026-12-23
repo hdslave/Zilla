@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// Syllable: a vintage-style vocoder effect for the SP-16 (sp16plugins SPEC 0.2). A 16-band analysis/synthesis
+// Zilla: a vintage-style vocoder effect for the SP-16 (sp16plugins SPEC 0.2). A 16-band analysis/synthesis
 // filter bank with diode-style envelope followers, a sibilance (unvoiced noise) path, analog component tolerance, a
 // warm output stage, and a built-in Kerf-style five-voice carrier synth: five oscillators (Note + Note2..Note5)
 // summed into one resonant low-pass.
@@ -18,7 +18,7 @@
 
 #include <atomic>
 
-namespace syl
+namespace zilla
 {
 
 // Stable parameter IDs. The remote-control pages separately define their encoder order.
@@ -449,4 +449,4 @@ class Vocoder final : public PluginBase
     void updatePlayedNotes(bool first);
 };
 
-} // namespace syl
+} // namespace zilla

@@ -3,7 +3,7 @@
 
 #include <arm_neon.h>
 
-namespace syl
+namespace zilla
 {
 // A group of four state-variable filters. AArch64 can keep analysis,
 // synthesis and envelope state live together across the sample loop.
@@ -31,4 +31,4 @@ struct BankSection
         vst1q_f32(v + b, s2);
     }
 };
-} // namespace syl
+} // namespace zilla

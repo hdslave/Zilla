@@ -5,7 +5,7 @@
 #include <arm_neon.h>
 #endif
 
-namespace syl
+namespace zilla
 {
 static float smoothStep(float t)
 {
@@ -611,4 +611,4 @@ float Vocalist::process(float input, float (&shared)[ringSize], bool hold)
     }
     return s.gain * (dry + s.blend * (pitched * s.compensation - dry));
 }
-} // namespace syl
+} // namespace zilla

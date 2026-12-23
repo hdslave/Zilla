@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Run the 0.4.5 stereo reference renders using the local syllable-bench."""
+"""Run the 0.4.5 stereo reference renders using the local zilla-bench."""
 import argparse
 from pathlib import Path
 import re

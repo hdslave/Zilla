@@ -8,7 +8,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace syl
+namespace zilla
 {
 namespace ui = panel;
 namespace
@@ -857,4 +857,4 @@ static bool knobs1(const void* p, uint32_t* ids, char* tab)
 
 const sixteen_plugin_screen_v1_t VocoderScreen::kVersion1 = {open1, close2, render1, touch2, turn2, push2, knobs1};
 
-} // namespace syl
+} // namespace zilla
