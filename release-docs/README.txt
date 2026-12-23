@@ -11,7 +11,9 @@ Installing
   Zilla was called Syllable before. This replaces
   Plugins/Syllable.clap. Delete that file if it is still there, or the
   host may keep loading the old version. Projects and presets are not
-  affected. To remove Zilla, delete the two items above.
+  affected.
+
+  To remove Zilla, delete Plugins/Zilla.clap and PluginDocs/Zilla-docs.
 
 The panel lights are amber in Retro, cyan in Future, orange in Robo
 and violet in Vocalist.
