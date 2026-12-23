@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// Zilla is the display name. Projects still load Syllable.clap by its original ID.
+// Zilla, formerly Syllable. Projects still find the plug-in by its original ID.
 // The DSP lives in Vocoder::renderSpan / processSegment. The CLAP glue
 // is the sp16plugins template's, shared by plugin_base.cpp.
 //
@@ -307,7 +307,7 @@ const clap_plugin_descriptor_t kVocoderDescriptor = {
     "",
     "",
     "",
-    "0.4.5",
+    "0.4.6",
     "Analog and digital vocoding, robot voices and live vocal harmony",
     kVocoderFeatures};
 

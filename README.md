@@ -1,6 +1,6 @@
 # hdslave Zilla
 
-Zilla is a playable vocal processor and track effect for the TORAIZ SP-16. It has four performance modes and 26 factory patches. It keeps Syllable's plug-in ID, parameter IDs and `Syllable.clap` file name.
+Zilla is a playable vocal processor and track effect for the TORAIZ SP-16. It has four performance modes and 26 factory patches. It began as Syllable and keeps that plug-in ID, its parameter IDs and its presets.
 
 ## Play Vocalist
 
@@ -112,7 +112,7 @@ Lexicon replaces the Detail slider with a delay voice switch. Hold repeats one c
 
 ## Controls
 
-Zilla has 37 automatable parameters across six pages. All 37 parameter IDs, factory keys, CLAP ID `com.hdslave.syllable` and file name `Syllable.clap` are unchanged. Existing 0.3.0 states retain their delay settings and default to the Planet voice. Reload **Short Circuit** from the factory bank to hear the restored version. Version 0.3.0 ignores the new voice setting.
+Zilla has 37 automatable parameters across six pages. All 37 parameter IDs, factory keys and CLAP ID `com.hdslave.syllable` are unchanged. Since 0.4.6 the file is `Zilla.clap`. Existing 0.3.0 states retain their delay settings and default to the Planet voice. Reload **Short Circuit** from the factory bank to hear the restored version. Version 0.3.0 ignores the new voice setting.
 
 State version 2 imports version 1. Old states with fewer than 32 controls load with Width off. Old active Lexicon patches recover Delay and Return from the original split and release settings. Reassign old host automation of those two controls to IDs 33 and 34. Versions before 0.3.0 cannot read version 2 states.
 
@@ -185,7 +185,9 @@ See the [earlier engineering archive](docs/engineering-0.1.md) for the original 
 
 ## Install
 
-Use an ARM package for the SP-16. Extract it at the root of a compatible plug-in stick. It places the effect at `Plugins/Syllable.clap` and the guide and licence notices under `PluginDocs/Zilla-docs/`. The macOS build is a separate desktop CLAP bundle.
+Use an ARM package for the SP-16. Extract it at the root of a compatible plug-in stick. It places the effect at `Plugins/Zilla.clap` and the guide and licence notices under `PluginDocs/Zilla-docs/`. The macOS build is a separate desktop CLAP bundle.
+
+**Zilla 0.4.6 replaces `Plugins/Syllable.clap`.** Delete that file if it is still there. With both files on the stick, a host that takes the first of two equal plug-ins in name order keeps loading the old one. Projects and presets are not affected, because hosts find the plug-in by its ID. The sound is that of the 0.4.5 Vocalist preview.
 
 ## Build and test
 
@@ -196,7 +198,7 @@ Desktop (macOS or Linux), then the conformance kit's checker from a build of sp1
 ```sh
 cmake -S . -B build && cmake --build build
 ctest --test-dir build --output-on-failure
-sp16plugins-check -j 3 build/Syllable.clap
+sp16plugins-check -j 3 build/Zilla.clap
 ```
 
 This development build uses the `sp16-toolchain:v2-gcc13` image (GCC 13.3 cross compiler for `arm-linux-gnueabi`, softfp,
@@ -207,13 +209,21 @@ docker run --rm -v "$PWD":/work -w /work --user "$(id -u):$(id -g)" \
   sp16-toolchain:v2-gcc13 cmake -S . -B build-unit -DCMAKE_TOOLCHAIN_FILE=cmake/sp16plugins-unit.cmake
 docker run --rm -v "$PWD":/work -w /work --user "$(id -u):$(id -g)" \
   sp16-toolchain:v2-gcc13 cmake --build build-unit
-sp16plugins-check --elf-only build-unit/Syllable.clap
+sp16plugins-check --elf-only build-unit/Zilla.clap
+```
+
+The release ZIP, `build-unit/Zilla-<version>-SP-16.zip`, takes its version from `CMakeLists.txt`:
+
+```sh
+docker run --rm -v "$PWD":/work -w /work --user "$(id -u):$(id -g)" \
+  sp16-toolchain:v2-gcc13 cmake --build build-unit --target sp16-zip
+sp16plugins-check --zip build-unit/Zilla-<version>-SP-16.zip
 ```
 
 For the full conformance run of the unit build under `qemu-arm -cpu cortex-a9`, cross-build `sp16plugins-check` with
 the same toolchain file and run it with `--unit` (as the sp16plugins guide describes).
 
-The test host covers routing, control changes across irregular block boundaries, state recall, stereo fold-down, headroom, pitch and formants, delay tails, Hold, and both panel versions. The test signal and meter images are software fixtures. The optional bench takes a file name, callback count and preset key, for example `syllable-bench ./Syllable.clap 160 glass-choir`. Append `--detail` for 75% Detail.
+The test host covers routing, control changes across irregular block boundaries, state recall, stereo fold-down, headroom, pitch and formants, delay tails, Hold, and both panel versions. The test signal and meter images are software fixtures. The optional bench takes a file name, callback count and preset key, for example `syllable-bench ./Zilla.clap 160 glass-choir`. Append `--detail` for 75% Detail.
 
 ### Sound lock and emulated cost
 
@@ -222,8 +232,8 @@ The optimized build keeps the 0.4.5 sound, control IDs, preset keys, panel and s
 Run the reference checks from the repository root. The SP-16 command runs inside the unit toolchain image with QEMU. The Apple Silicon command uses the Mac build.
 
 ```sh
-python3 tests/check-audio.py sp16 build-unit/syllable-bench build-unit/Syllable.clap
-python3 tests/check-audio.py mac-arm64 build/syllable-bench build/Syllable.clap
+python3 tests/check-audio.py sp16 build-unit/syllable-bench build-unit/Zilla.clap
+python3 tests/check-audio.py mac-arm64 build/syllable-bench build/Zilla.clap
 ```
 
 Each platform has 85 stereo references captured from the original 0.4.5 packages. The CLAP host hashes each float word outside the cost markers. The factory set covers the original 25 presets at both 0% and 75% Detail. Additional cases include `--cold` for the first active callback, `--sweep` for Shift and note changes seven frames into a block, and `--split=N` for unchanged Mix events N frames apart. The two platforms have separate reference columns because their filter sums use different arithmetic paths.

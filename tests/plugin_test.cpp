@@ -3204,7 +3204,7 @@ int main(int argc, char** argv)
     const char* path = argc > 1 ? argv[1] : nullptr;
     if (! path)
     {
-        std::fprintf(stderr, "usage: %s <Syllable.clap> [output-dir]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <Zilla.clap> [output-dir]\n", argv[0]);
         return 2;
     }
     if (argc > 2)
@@ -3223,6 +3223,8 @@ int main(int argc, char** argv)
     check(gFactory->get_plugin_count(gFactory) == 1, "one plug-in");
     const clap_plugin_descriptor_t* d = gFactory->get_plugin_descriptor(gFactory, 0);
     check(std::strcmp(d->id, "com.hdslave.syllable") == 0, "retain the saved project ID");
+    check(std::strcmp(d->name, "Zilla") == 0, "display name");
+    check(std::strcmp(d->version, ZILLA_VERSION) == 0, "the descriptor has the project's version");
     std::printf("plug-in: %s (%s) %s\n", d->name, d->id, d->version);
 
     testMeta();

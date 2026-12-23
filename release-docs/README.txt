@@ -1,7 +1,18 @@
-hdslave Zilla
-=============
+hdslave Zilla 0.4.6
+===================
 
-Formerly Syllable. Keep the file name Syllable.clap for saved projects.
+Installing
+  Unzip this file at the root of the USB stick you start your host
+  app from. It adds
+
+    Plugins/Zilla.clap
+    PluginDocs/Zilla-docs/   (this folder)
+
+  Zilla was called Syllable before. This replaces
+  Plugins/Syllable.clap. Delete that file if it is still there, or the
+  host may keep loading the old version. Projects and presets are not
+  affected. To remove Zilla, delete the two items above.
+
 The panel lights are amber in Retro, cyan in Future, orange in Robo
 and violet in Vocalist.
 
@@ -126,6 +137,6 @@ Recall
   Active Lexicon states from 0.2.0 import delay and feedback from the
   old controls. Move old automation to Delay (33) and Return (34).
 
-These are original interpretations. The source guide docs/voicing.md gives
-the references and limitations. Physical SP-16 timing remains untested.
+These are original interpretations. voicing.md in this folder gives the
+references and limitations. Physical SP-16 timing remains untested.
 MIT licence. See LICENSES.txt for notices.

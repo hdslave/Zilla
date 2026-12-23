@@ -16,7 +16,7 @@ def main():
     args = parser.parse_args()
     plugin = args.plugin.resolve()
     if plugin.is_dir():
-        plugin /= "Contents/MacOS/Syllable"
+        plugin /= "Contents/MacOS/Zilla"
     command = [str(args.bench.resolve()), str(plugin), "160"]
     if args.platform == "sp16":
         command = ["qemu-arm", "-cpu", "cortex-a9", "-L", args.sysroot] + command

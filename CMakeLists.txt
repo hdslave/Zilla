@@ -4,8 +4,9 @@
 #
 #   Desktop:  cmake -S . -B build && cmake --build build
 #   The unit: cmake -S . -B build-unit -DCMAKE_TOOLCHAIN_FILE=cmake/sp16plugins-unit.cmake && cmake --build build-unit
+#   Its ZIP:  cmake --build build-unit --target sp16-zip
 cmake_minimum_required(VERSION 3.16)
-project(Syllable VERSION 0.4.5 LANGUAGES C CXX)
+project(Zilla VERSION 0.4.6 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,8 +17,9 @@ endif()
 
 include(cmake/sp16plugins.cmake)
 
-# The file name is part of what a project may store (SPEC 1). Keep Syllable.clap.
-sp16plugins_add_plugin(Syllable
+# The file name is part of what a project may store (SPEC 1.5): keep it in every release. 0.4.6 took the public name; the
+# file was Syllable.clap before. The plug-in's id did not change.
+sp16plugins_add_plugin(Zilla
   src/entry.cpp
   src/plugin_base.cpp
   src/canvas.cpp
@@ -29,15 +31,27 @@ sp16plugins_add_plugin(Syllable
   src/panel_art.cpp
   src/panel_play.cpp
   src/presets.cpp)
-if(APPLE)
-  set_target_properties(Syllable PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME Zilla)
+
+if(SP16PLUGINS_UNIT)
+  # Leave the full symbol table out of the release: clap_entry is in the dynamic one.
+  target_link_options(Zilla PRIVATE "LINKER:--strip-all")
+  # The release ZIP (SPEC 2.5), named after the file and this project's version. The guide refers to voicing.md.
+  set(_docs "${CMAKE_CURRENT_BINARY_DIR}/Zilla-docs")
+  add_custom_target(sp16-zip
+    COMMAND "${CMAKE_COMMAND}" -E remove_directory "${_docs}"
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/release-docs" "${_docs}"
+    COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_SOURCE_DIR}/docs/voicing.md" "${_docs}"
+    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/package.sh" --name Zilla "$<TARGET_FILE:Zilla>" "${_docs}"
+            "${CMAKE_CURRENT_BINARY_DIR}/Zilla-${PROJECT_VERSION}-SP-16.zip"
+    VERBATIM)
+  add_dependencies(sp16-zip Zilla)
 endif()
 
 # The DSP must not contract multiplies into fused adds: that would move the last bit between builds and tools.
 set_source_files_properties(src/vocoder.cpp src/future.cpp src/robo.cpp src/vocalist.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-  target_compile_options(Syllable PRIVATE -Wall -Wextra -Wno-unused-parameter)
+  target_compile_options(Zilla PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
 
 if(UNIX)
@@ -48,12 +62,13 @@ if(UNIX)
   if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(syllable-plugin-test PRIVATE -Wall -Wextra -Wno-unused-parameter)
   endif()
+  target_compile_definitions(syllable-plugin-test PRIVATE ZILLA_VERSION="${PROJECT_VERSION}")
   if(SP16PLUGINS_UNIT)
     target_compile_definitions(syllable-plugin-test PRIVATE SP16PLUGINS_UNIT=1)
   endif()
-  add_dependencies(syllable-plugin-test Syllable)
+  add_dependencies(syllable-plugin-test Zilla)
   enable_testing()
-  add_test(NAME plugin COMMAND syllable-plugin-test $<TARGET_FILE:Syllable> ${CMAKE_CURRENT_BINARY_DIR})
+  add_test(NAME plugin COMMAND syllable-plugin-test $<TARGET_FILE:Zilla> ${CMAKE_CURRENT_BINARY_DIR})
 
   # A tiny host for the QEMU instruction-count plugin (tools/ in the README); not part of ctest.
   add_executable(syllable-bench tests/bench.cpp)
@@ -78,9 +93,9 @@ set(SP16PLUGINS_CHECK "" CACHE FILEPATH "The conformance kit's sp16plugins-check
 if(SP16PLUGINS_CHECK)
   enable_testing()
   if(APPLE)
-    set(_clap "$<TARGET_BUNDLE_DIR:Syllable>")
+    set(_clap "$<TARGET_BUNDLE_DIR:Zilla>")
   else()
-    set(_clap "$<TARGET_FILE:Syllable>")
+    set(_clap "$<TARGET_FILE:Zilla>")
   endif()
   add_test(NAME sp16plugins-check COMMAND ${SP16PLUGINS_CHECK} -j 3 ${_clap})
 endif()
