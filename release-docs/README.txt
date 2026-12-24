@@ -2,18 +2,23 @@ hdslave Zilla 0.4.6
 ===================
 
 Installing
-  Unzip this file at the root of the USB stick you start your host
-  app from. It adds
+  Unzip this file on your computer. On the USB stick you start your
+  host app from, open the Plugins folder (make it at the root of the
+  stick if there is none) and drag these two into it:
 
-    Plugins/Zilla.clap
-    PluginDocs/Zilla-docs/   (this folder)
+    Zilla.clap
+    Zilla   (a folder: this file is in its docs folder)
 
-  Zilla was called Syllable before. This replaces
-  Plugins/Syllable.clap. Delete that file if it is still there, or the
-  host may keep loading the old version. Projects and presets are not
-  affected.
+  If the computer asks, replace the older copies of these two. Eject
+  the stick before you pull it out.
 
-  To remove Zilla, delete Plugins/Zilla.clap and PluginDocs/Zilla-docs.
+  Zilla was called Syllable before. Zilla.clap replaces Syllable.clap.
+  Delete that file if it is still in the Plugins folder, or the host may
+  keep loading the old version. Projects and presets are not affected.
+  Older releases kept this file in a folder of PluginDocs on the stick,
+  which can go too.
+
+  To remove Zilla, delete Zilla.clap and the Zilla folder.
 
 The panel lights are amber in Retro, cyan in Future, orange in Robo
 and violet in Vocalist.

@@ -185,7 +185,7 @@ See the [earlier engineering archive](docs/engineering-0.1.md) for the original 
 
 ## Install
 
-Use an ARM package for the SP-16. Extract it at the root of a compatible plug-in stick. It places the effect at `Plugins/Zilla.clap` and the guide and licence notices under `PluginDocs/Zilla-docs/`. The macOS build is a separate desktop CLAP bundle.
+Use an ARM package for the SP-16. From 0.4.6, unzip it on your computer and drag `Zilla.clap` and the `Zilla` folder, which holds the guide and licence notices, into the `Plugins` folder at the root of the stick. From an earlier package, copy only the `.clap` file into that folder: its own `Plugins` folder would replace yours on a Mac and delete your other plug-ins. The macOS build is a separate desktop CLAP bundle.
 
 **Zilla 0.4.6 replaces `Plugins/Syllable.clap`.** Delete that file if it is still there. With both files on the stick, a host that takes the first of two equal plug-ins in name order keeps loading the old one. Projects and presets are not affected, because hosts find the plug-in by its ID. The sound is that of the 0.4.5 Vocalist preview.
 

@@ -41,7 +41,7 @@ if(SP16PLUGINS_UNIT)
     COMMAND "${CMAKE_COMMAND}" -E remove_directory "${_docs}"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/release-docs" "${_docs}"
     COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_SOURCE_DIR}/docs/voicing.md" "${_docs}"
-    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/package.sh" --name Zilla "$<TARGET_FILE:Zilla>" "${_docs}"
+    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/package.sh" "$<TARGET_FILE:Zilla>" "${_docs}"
             "${CMAKE_CURRENT_BINARY_DIR}/Zilla-${PROJECT_VERSION}-SP-16.zip"
     VERBATIM)
   add_dependencies(sp16-zip Zilla)
