@@ -16,6 +16,7 @@ namespace zilla
 // Sib freq, Wave, Note, Fine, Cutoff, Resonance, Glide, Level, Drive, Tone, Gain, Tolerance, Hiss/Buzz,
 // Balance, Note2, Note3, Note4, Note5 (0 = voice off; a MIDI note when set), Gate, Mode, Robo, Width, Delay (ms), Return,
 // Delay voice (0 Planet, 1 Circuit), Future voice (0 Crystal, 1 Glass), Detail. Omitted values are zero.
+// The tracks that feed the inputs (38 and 39) belong to the song, so no preset sets them.
 // Keys are stored by hosts: keep them once released, even if you rename a preset.
 const VocoderPreset kVocoderPresets[] = {
     {"vf11-11", "Eleven Bands",

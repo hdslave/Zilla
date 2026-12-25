@@ -8,8 +8,8 @@ namespace zilla::art
 {
 constexpr int kVoices = 9;
 constexpr int kWidth = 780, kHeight = 285; // the console, in two gray layers: neutral light, and the voice's glow
-constexpr int kTubeWidth = 80, kTubeHeight = 79, kTubeCentre = 40; // the lit tube round one dial
-constexpr int kRobotWidth = 186, kRobotHeight = 178;
+constexpr int kTubeWidth = 50, kTubeHeight = 50, kTubeCentre = 25; // the lit tube round one dial
+constexpr int kRobotWidth = 186, kRobotHeight = 220;
 constexpr int kCardWidth = 148, kCardHeight = 96;
 
 const uint8_t* console();

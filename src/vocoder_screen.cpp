@@ -24,8 +24,8 @@ constexpr VocoderParam notes[] = {kNote, kNote2, kNote3, kNote4, kNote5};
 constexpr clap_id empty = CLAP_INVALID_ID;
 constexpr int kPanelW = art::kWidth, kPanelH = art::kHeight;
 
-// IDs 0..5 remain the pages of the closed editor. Play has one bank per engine, made of controls that engine uses.
-enum { FirstBank = 6, PlayRetro = FirstBank, PlayFuture, PlayDroid, PlayLex, PlayDaft, PlayPads, FirstSection };
+// IDs 0..6 remain the pages of the closed editor. Play has one bank per engine, made of controls that engine uses.
+enum { FirstBank = 7, PlayRetro = FirstBank, PlayFuture, PlayDroid, PlayLex, PlayDaft, PlayPads, FirstSection };
 constexpr RemotePage bankOf[] = {
     {"Retro", {kShift, kSharp, kAttack, kRelease, kDetail, kMix, empty, empty}},
     {"Future", {kShift, kSharp, kWidth, kDetail, kRelease, kMix, empty, empty}},
@@ -97,25 +97,24 @@ double harmony(int shape, int i, double root)
 // ---- The layout, on the unit's 780 x 285 panel ------------------------------------------------------------------
 // The console's artwork has its openings in these places (tools/art/console.py).
 
-constexpr Rect kPanel{0, 0, kPanelW, kPanelH}, kStage{208, 48, 566, 142}, kGlass{217, 55, 548, 128};
+constexpr Rect kPanel{0, 0, kPanelW, kPanelH}, kStage{208, 48, 566, 186}, kGlass{217, 55, 548, 170};
+constexpr int kStrip = 236; // the knobs begin here
 constexpr Rect kHoldKey{674, 6, 76, 36};
 constexpr Rect tabKey(int i) { return {208 + 77 * i, 6, 74, 36}; }
-// The knob strip spreads its outer columns. A finger owns the whole column of a dial.
-constexpr int centre(int i) { return ((92 + 219 * i - 16) * kPanelW + 624) / 1248; }
-constexpr Rect dialColumn(int i)
-{
-    const int a = i ? (centre(i - 1) + centre(i)) / 2 : 0, b = i < 5 ? (centre(i) + centre(i + 1)) / 2 : kPanelW;
-    return {a, 194, b - a, kPanelH - 194};
-}
+// The columns lie under the machine's six encoders. A finger owns the whole column of a knob.
+constexpr int kColumns[] = {0, 115, 252, 389, 526, 663, kPanelW}, kKnobs[] = {28, 143, 280, 417, 554, 687};
+constexpr Rect dialColumn(int i) { return {kColumns[i], kStrip, kColumns[i + 1] - kColumns[i], kPanelH - kStrip}; }
 
 constexpr Rect kPlateBack{ui::kPlate.x, ui::kPlate.y, 42, ui::kPlate.h};
 constexpr Rect kPlateNext{ui::kPlate.x + ui::kPlate.w - 42, ui::kPlate.y, 42, ui::kPlate.h};
-constexpr Rect kPad{26, 26, 154, 116}; // the part of the robot's window that spans the whole range
+constexpr Rect kPad{26, 32, 154, 148}; // the part of the robot's window that spans the whole range
 
 // The keyboard pages: a row of buttons over the keys.
-constexpr Rect kKeyRow{217, 54, 548, 34}, kBed{219, 93, 544, 90};
-constexpr Rect octave(int side) { return {side ? 705 : 217, 54, 60, 34}; }
-constexpr Rect kBetween{283, 54, 416, 34};
+constexpr Rect kKeyRow{217, 54, 548, 38}, kBed{219, 98, 544, 128};
+constexpr Rect octave(int side) { return {side ? 705 : 217, 54, 60, 38}; }
+constexpr Rect kBetween{283, 54, 416, 38};
+// While the pads play there is nothing to press: the keys fill the glass, and the pads lie over them.
+constexpr Rect kSleepingBed{219, 56, 544, 170}, kPads{425, 66, 132, 132};
 Rect chordKey(int i) { return ui::cell(kBetween, i, 4, 5); }
 Rect slotKey(int i) { return ui::cell(kBetween, i, 5, 5); }
 
@@ -123,19 +122,23 @@ Rect slotKey(int i) { return ui::cell(kBetween, i, 5, 5); }
 constexpr Rect card(int i) { return {2 + 156 * (i % 5), 2 + 142 * (i / 5), 152, 139}; }
 
 // SPEECH and SYNTH have two pictures side by side.
-constexpr Rect kWords{217, 55, 262, 128}, kNoise{499, 55, 266, 128};
-Rect noiseKey(int i) { return ui::cell({kNoise.x, 55, kNoise.w, 34}, i, 3, 5); }
-constexpr Rect kNoisePlot{499, 94, 266, 86};
-constexpr Rect kWaves{217, 74, 222, 108}, kFilterPlot{457, 74, 308, 106};
+constexpr Rect kWords{217, 55, 262, 170}, kNoise{499, 55, 266, 170};
+Rect noiseKey(int i) { return ui::cell({kNoise.x, 55, kNoise.w, 38}, i, 3, 5); }
+constexpr Rect kNoisePlot{499, 98, 266, 126};
+constexpr Rect kWaves{217, 74, 222, 150}, kFilterPlot{457, 74, 308, 148};
 Rect waveKey(int i) { return ui::cell(kWaves, i, 3, 5); }
 
 // IN/OUT: the voice above the robot's tone, with the same channel in the same column.
-constexpr Rect routeRow(int line) { return {217, 54 + 44 * line, 548, 40}; }
-Rect routeKey(int line, int i) { return ui::cell({321, routeRow(line).y, 444, 40}, i, 5, 5); }
-constexpr Rect kSplit{321, 142, 138, 40}, kSwap{464, 142, 84, 40}, kAdvice{556, 142, 209, 40};
+constexpr Rect routeRow(int line) { return {217, 56 + 58 * line, 548, 50}; }
+Rect routeKey(int line, int i) { return ui::cell({321, routeRow(line).y, 444, 50}, i, 5, 5); }
+constexpr Rect kSplit{321, 172, 138, 50}, kSwap{464, 172, 84, 50}, kAdvice{556, 172, 209, 50};
+// The picker over it: the host's tracks in two rows of eight, then which side of the track, and the way out.
+Rect trackKey(int i) { return ui::cell({217, 79 + 49 * (i / 8), 548, 44}, i % 8, 8, 5); }
+Rect sideKey(int i) { return ui::cell({217, 179, 300, 44}, i, 3, 5); }
+constexpr Rect kPicked{635, 179, 130, 44};
 
 // The filter bank, on a true frequency axis: 79.5 Hz at the left edge, and eight octaves.
-constexpr Rect kBank{217, 72, 548, 100};
+constexpr Rect kBank{217, 72, 548, 142};
 constexpr float kOctave = kBank.w / 8.f;
 constexpr int kBandSteps = 24;
 struct Bands
@@ -176,20 +179,21 @@ struct Bands
 };
 
 // Where each grip sits, and the values a finger at a point asks for. Positions run from 0 to 1.
-constexpr float kBankLeft = kBank.x + 16, kBankSpan = kBank.w - 32, kBankTop = 80, kBankFall = 80;
-constexpr Rect kEchoes{217, 74, 548, 106};
-constexpr float kEchoPerMs = 15, kEchoFoot = 178, kEchoTall = 96;
+constexpr float kBankLeft = kBank.x + 16, kBankSpan = kBank.w - 32, kBankTop = 82, kBankFall = 120;
+constexpr Rect kEchoes{217, 74, 548, 148};
+constexpr float kEchoPerMs = 15, kEchoFoot = 220, kEchoTall = 138;
 
-constexpr float kWordsFoot = 178, kWordsTop = 84;
+constexpr float kWordsFoot = 220, kWordsTop = 86;
 float attackX(double v) { return kWords.x + 16 + 96 * float(v); }
 float releaseX(double v) { return kWords.x + 150 + 98 * float(v); }
 
 float noiseX(double v) { return kNoisePlot.x + 60 + 180 * float(v); }
-float noiseY(double v) { return kNoisePlot.y + kNoisePlot.h - 10 - 62 * float(v); }
+float noiseY(double v) { return kNoisePlot.y + kNoisePlot.h - 12 - 90 * float(v); }
 
 // A two-pole low-pass in decibels, on the same log axis as Cutoff: 80 Hz to 12 kHz.
 constexpr float kFilterLeft = kFilterPlot.x + 24, kFilterSpan = kFilterPlot.w - 70, kFilterPeak = .7f, kFilterRange = 6;
-float filterRow(float db) { return kFilterPlot.y + 44 - db * 2.2f; }
+constexpr float kFilterPerDb = 3.2f;
+float filterRow(float db) { return kFilterPlot.y + 62 - db * kFilterPerDb; }
 float filterQ(double resonance) { return kFilterPeak + kFilterRange * float(resonance); }
 
 // ---- Words --------------------------------------------------------------------------------------------------------
@@ -232,7 +236,7 @@ Notice noticeFor(const char* reason, const char* absent = "")
 Rect noticeKey(Rect area)
 {
     const int w = std::min(area.w - 20, 236);
-    return {area.x + (area.w - w) / 2, area.y + area.h - 52, w, 44};
+    return {area.x + (area.w - w) / 2, area.y + area.h - 78, w, 50};
 }
 
 // The parameter that speaks for a whole picture. Side 1 is the right half of SPEECH.
@@ -286,7 +290,7 @@ constexpr const char* meaning[] = {
     "Adds warmth and dirt", "+ for more lows, - for highs", "How loud the robot is", "Perfect or loosely tuned", "Tone, whisper or both",
     "More tone or more whisper", "One more note", "One more note", "One more note", "One more note",
     "Shuts out quiet noise", "", "", "Spreads it left and right", "Time between echoes", "How long echoes ring", "", "",
-    "Clearer, livelier words"};
+    "Clearer, livelier words", "", ""};
 static_assert(sizeof meaning / sizeof *meaning == kParamCount);
 } // namespace
 
@@ -396,6 +400,7 @@ void VocoderScreen::open(int width, int height)
     height_ = height;
     valid_ = false;
     lineup_ = false;
+    pick_ = 0;
     silence_ = kSilentFrames;
     movingFor_ = 0;
     panel_.assign(width == kPanelW && height == kPanelH ? 0 : kPanelW * kPanelH, 0);
@@ -442,7 +447,7 @@ namespace
 {
 void drawNotice(Canvas& c, const ui::Skin& s, Rect area, const Notice& n)
 {
-    const int top = area.y + (n.fix ? 8 : 34);
+    const int top = area.y + (n.fix ? 20 : 56);
     ui::title(c, {area.x + 6, top, area.w - 12, 22}, n.title, 17, s.light);
     ui::label(c, {area.x + 6, top + 28, area.w - 12, 16}, n.text, 12, s.quiet);
     if (n.fix)
@@ -494,7 +499,7 @@ void drawBank(Canvas& c, const ui::Skin& s, const double* v, const uint8_t* leve
     const Rect a = kBank.intersect(c.clip());
     float rows[kBank.w + 1];
     for (int x = a.x; x < std::min(a.x + a.w + 1, kBank.x + kBank.w + 1); ++x)
-        rows[x - kBank.x] = foot - 3 - 86 * bands.height(x + .5f);
+        rows[x - kBank.x] = foot - 3 - 128 * bands.height(x + .5f);
     const ui::Ink low = ui::mix(ui::black, s.accent, 60), high = ui::mix(s.accent, ui::black, 30);
     for (int x = a.x; x < a.x + a.w; ++x)
     {
@@ -583,19 +588,17 @@ void VocoderScreen::drawStage(Canvas& c, const View& now) const
     if (picture == Play || picture == Chord)
     {
         const bool mono = engine == Droid, pads = now.live;
-        ui::button(c, octave(0), s, "OCT -", false, !pads);
-        ui::button(c, octave(1), s, "OCT +", false, !pads);
-        if (pads)
-            ui::title(c, kBetween, "THE PADS PLAY THE NOTES", 13, s.accent);
-        else if (mono)
+        for (int side = 0; side < 2 && !pads; ++side)
+            ui::button(c, octave(side), s, side ? "OCT +" : "OCT -", false);
+        if (mono && !pads)
             ui::title(c, kBetween, "DROID SINGS ONE NOTE", 13, s.quiet);
-        else if (picture == Play)
+        else if (picture == Play && !pads)
         {
             const int shape = chordShape(now.v);
             for (int i = 0; i < 4; ++i)
                 ui::button(c, chordKey(i), s, chordName[i], shape == i);
         }
-        else
+        else if (!pads)
             for (int i = 0; i < 5; ++i)
             {
                 char text[16], note[8] = "OFF";
@@ -618,7 +621,10 @@ void VocoderScreen::drawStage(Canvas& c, const View& now) const
         k.top = k.selected ? kTopHarmony : kTopRoot;
         k.live = !pads;
         k.numbered = picture == Chord;
-        return ui::piano(c, kBed, s, k);
+        if (!pads)
+            return ui::piano(c, kBed, s, k);
+        ui::piano(c, kSleepingBed, s, k);
+        return ui::pads(c, kPads, s);
     }
     if (picture == Voice)
     {
@@ -629,7 +635,7 @@ void VocoderScreen::drawStage(Canvas& c, const View& now) const
     }
     if (picture == Speech)
     {
-        c.fill({488, 60, 2, 118}, ui::mix(ui::black, s.accent, 60));
+        c.fill({488, 60, 2, 160}, ui::mix(ui::black, s.accent, 60));
         if (notice.title)
             drawNotice(c, s, kWords, notice);
         else
@@ -677,8 +683,8 @@ void VocoderScreen::drawStage(Canvas& c, const View& now) const
             const Rect r = waveKey(i);
             const bool on = int(value(kWave)) == i;
             ui::button(c, r, s, "", on);
-            drawWave(c, {r.x + 14, r.y + 22, r.w - 29, 36}, i, on ? ui::black : s.accent);
-            ui::label(c, {r.x + 5, r.y + r.h - 26, r.w - 10, 12}, names[i], 12, on ? ui::black : s.text);
+            drawWave(c, {r.x + 14, r.y + 34, r.w - 29, 50}, i, on ? ui::black : s.accent);
+            ui::label(c, {r.x + 5, r.y + r.h - 34, r.w - 10, 12}, names[i], 12, on ? ui::black : s.text);
         }
         directions(c, s, kFilterPlot.x + 4, 57, "DARK TO BRIGHT", "RINGING EDGE");
         const float cut = kFilterLeft + kFilterSpan * float(value(kCutoff)), q = filterQ(value(kResonance));
@@ -694,18 +700,22 @@ void VocoderScreen::drawStage(Canvas& c, const View& now) const
         return grip(Filter);
     }
 
-    // IN/OUT. The aux channels are silent on the unit, so one button holds all three and stays gray until chosen.
+    // IN/OUT. The last source is another track, or the Aux input of a host that offers no tracks. No host is known to
+    // feed that one, so it stays gray until chosen, and one button holds its three channels.
+    if (now.pick)
+        return drawTracks(c, now);
     const int mod = int(value(kModSrc)), carrier = int(value(kCarSrc));
+    const int from[] = {mod >= 3 ? int(value(kVoiceTrack)) : -1, carrier >= 4 && exists(kCarSrc, now.v) ? int(value(kToneTrack)) : -1};
     constexpr const char* aux[] = {"AUX", "AUX L", "AUX R"};
     for (int line = 0; line < 2; ++line)
     {
         const VocoderParam id = line ? kCarSrc : kModSrc;
         const char* off = reason(id);
         const Rect r = routeRow(line);
-        const int source = line ? carrier - 1 : mod; // 0..2 the inputs, 3..5 aux, -1 the synth
-        ui::title(c, {r.x + 4, r.y + (off ? 4 : 0), 96, off ? 18 : r.h}, line ? "TONE" : "VOICE", 13, off ? s.off : s.text, -1);
+        const int source = line ? carrier - 1 : mod; // 0..2 the inputs, 3..5 a track or aux, -1 the synth
+        ui::title(c, {r.x + 4, r.y + (off ? 9 : 0), 96, off ? 18 : r.h}, line ? "TONE" : "VOICE", 13, off ? s.off : s.text, -1);
         if (off)
-            ui::label(c, {r.x + 4, r.y + 24, 96, 11}, off, 10, s.off, -1);
+            ui::label(c, {r.x + 4, r.y + 29, 96, 11}, off, 10, s.off, -1);
         const auto choice = [&](int i, const char* name, bool on, bool usable) { ui::button(c, routeKey(line, i), s, name, on, usable && !off); };
         if (line)
             choice(0, "SYNTH", source < 0, true);
@@ -714,19 +724,78 @@ void VocoderScreen::drawStage(Canvas& c, const View& now) const
         choice(1, "IN L+R", source == 0, true);
         choice(2, "IN L", source == 1, true);
         choice(3, "IN R", source == 2, true);
-        choice(4, aux[std::max(0, source - 3)], source >= 3, source >= 3);
+        char track[12] = "TRACK";
+        if (source >= 3 && value(line ? kToneTrack : kVoiceTrack) > 0)
+            std::snprintf(track, sizeof track, "TRACK %d", int(value(line ? kToneTrack : kVoiceTrack)));
+        choice(4, now.tracks ? track : aux[std::max(0, source - 3)], source >= 3, now.tracks || source >= 3);
     }
     const bool bank = exists(kCarSrc, now.v), split = bank && ((mod == 1 && carrier == 3) || (mod == 2 && carrier == 2));
-    ui::title(c, {217 + 4, 142, 96, 40}, "2 TRACKS", 13, bank ? s.text : s.off, -1);
+    ui::title(c, {217 + 4, kSplit.y, 96, kSplit.h}, "STEREO", 13, bank ? s.text : s.off, -1);
     ui::button(c, kSplit, s, "SPLIT L / R", split, bank);
     ui::button(c, kSwap, s, "SWAP", false, split);
-    const bool silent = mod >= 3 || (bank && carrier >= 4);
-    const char* first = silent ? "AUX is silent" : split ? (mod == 1 ? "Pan the voice left" : "Pan the voice right") :
-                        now.live ? "Play the pads" : !bank ? "This robot needs" : carrier ? "An input is the tone:" : "The synth speaks";
-    const char* second = silent ? "in DriftOS" : split ? (mod == 1 ? "and the tone right" : "and the tone left") :
-                         now.live ? "to open the voice" : !bank ? "only your voice" : carrier ? "feed it a synth or pad" : "with your voice";
-    ui::label(c, {kAdvice.x, kAdvice.y + 4, kAdvice.w, 15}, first, 13, silent ? s.light : s.quiet);
-    ui::label(c, {kAdvice.x, kAdvice.y + 22, kAdvice.w, 15}, second, 13, silent ? s.light : s.quiet);
+
+    // What to do next. Something that keeps the robot silent comes first.
+    char first[40], second[40];
+    bool alarm = true;
+    const auto say = [&](const char* one, const char* two) {
+        std::snprintf(first, sizeof first, "%s", one);
+        std::snprintf(second, sizeof second, "%s", two);
+    };
+    const auto own = [&](int i) { return now.tracks && from[i] > 0 && from[i] == now.own; };
+    if (!now.tracks && (from[0] >= 0 || from[1] >= 0))
+        say("Nothing is plugged", "into AUX here");
+    else if (from[0] == 0 || from[1] == 0)
+        say("Press TRACK to choose", from[0] ? "where the tone is" : "where the voice is");
+    else if (own(0) || own(1))
+        say("Zilla is on that track.", "Choose another one");
+    else if (alarm = false; from[0] > 0 || from[1] > 0)
+    {
+        say("", "to hear only the robot");
+        if (from[0] > 0 && from[1] > 0 && from[0] != from[1])
+            std::snprintf(first, sizeof first, "Fade out tracks %d and %d", from[0], from[1]);
+        else
+            std::snprintf(first, sizeof first, "Fade out track %d", std::max(from[0], from[1]));
+    }
+    else if (split)
+        say(mod == 1 ? "Pan the voice left" : "Pan the voice right", mod == 1 ? "and the tone right" : "and the tone left");
+    else if (now.live)
+        say("Play the pads", "to open the voice");
+    else if (!bank)
+        say("This robot needs", "only your voice");
+    else if (carrier)
+        say("An input is the tone:", "feed it a synth or pad");
+    else
+        say("The synth speaks", "with your voice");
+    ui::label(c, {kAdvice.x, kAdvice.y + 9, kAdvice.w, 15}, first, 13, alarm ? s.light : s.quiet);
+    ui::label(c, {kAdvice.x, kAdvice.y + 27, kAdvice.w, 15}, second, 13, alarm ? s.light : s.quiet);
+}
+
+void VocoderScreen::drawTracks(Canvas& c, const View& now) const
+{
+    const auto& s = skin_;
+    const bool tone = now.pick == 2;
+    const int source = int(now.v[(tone ? kCarSrc : kModSrc) - 1]) - tone, chosen = int(now.v[(tone ? kToneTrack : kVoiceTrack) - 1]);
+    const int other = now.v[(tone ? kModSrc : kCarSrc) - 1] >= (tone ? 3 : 4) ? int(now.v[(tone ? kVoiceTrack : kToneTrack) - 1]) : 0;
+    ui::title(c, {221, 56, 400, 18}, tone ? "TONE COMES FROM TRACK" : "VOICE COMES FROM TRACK", 13, s.text, -1);
+    for (int i = 0; i < now.tracks; ++i)
+    {
+        // Zilla cannot listen to itself. A track that feeds the other half says so.
+        const bool own = i + 1 == now.own, on = source >= 3 && chosen == i + 1;
+        const char* note = own ? "ZILLA" : other == i + 1 ? tone ? "VOICE" : "TONE" : nullptr;
+        const Rect r = trackKey(i);
+        char number[4];
+        std::snprintf(number, sizeof number, "%d", i + 1);
+        ui::button(c, r, s, note ? "" : number, on, !own);
+        if (!note)
+            continue;
+        const ui::Ink ink = on ? ui::black : own ? s.off : s.text;
+        ui::label(c, {r.x, r.y + 7, r.w, 16}, number, 16, ink);
+        ui::label(c, {r.x, r.y + 27, r.w, 10}, note, 10, ink);
+    }
+    constexpr const char* side[] = {"BOTH", "LEFT", "RIGHT"};
+    for (int i = 0; i < 3; ++i)
+        ui::button(c, sideKey(i), s, side[i], source == 3 + i, source >= 3);
+    ui::button(c, kPicked, s, "DONE", false);
 }
 
 void VocoderScreen::drawLineup(Canvas& c, const View& now) const
@@ -745,7 +814,7 @@ void VocoderScreen::drawLineup(Canvas& c, const View& now) const
         c.plate(ui::inset(r, 2, 2), 7, ui::black, ui::mix(ui::black, robot.accent, 24));
         c.image(r.x + 2, r.y + 2, art::card(i), art::kCardWidth, art::kCardHeight, 7);
         // The chosen one looks at you. A card shows the same face at 81 % of the window's size.
-        ui::eyes(c, i, {.5f, .5f, false, on}, r.x + 2 + 74 - 103 * .807f, r.y + 2 - 13.3f, .807f);
+        ui::eyes(c, i, {.5f, .5f, false, on}, {r.x + 2 + 74 - 103 * .807f, r.y + 2 - 13.3f, .807f});
         if (on)
             c.plate({r.x + 2, r.y + 98, r.w - 4, r.h - 100}, 7, ui::mix(robot.accent, ui::white, 40), ui::mix(robot.accent, ui::black, 40));
         ui::title(c, {r.x + 6, r.y + 102, r.w - 12, 14}, robot.name, 13, on ? ui::black : ui::mix(robot.metal, ui::white, 100));
@@ -826,7 +895,7 @@ void VocoderScreen::draw(Canvas& c, const View& now) const
     {
         ui::robot(c, s);
         ui::title(c, {18, 17, 70, 13}, "ZILLA", 12, s.accent, -1);
-        ui::label(c, {118, 18, 70, 10}, "DRAG MY FACE", 9, s.quiet, 1);
+        ui::label(c, {118, 18, 70, 10}, "XY", 12, s.quiet, 1);
         ui::eyes(c, s.voice, {now.gaze[0] / float(kGazeSteps), now.gaze[1] / float(kGazeSteps), value(kHold) >= .5, now.awake});
         ui::mouth(c, s, now.mouth, words(now));
     }
@@ -886,7 +955,7 @@ void VocoderScreen::draw(Canvas& c, const View& now) const
             std::snprintf(name, sizeof name, "%s", l.name);
             capitals(name);
             l.name = name;
-            ui::dial(c, dialColumn(i), centre(i), s, l);
+            ui::dial(c, dialColumn(i), kKnobs[i], s, l);
         }
 }
 
@@ -966,6 +1035,11 @@ uint32_t VocoderScreen::paint(Canvas& host, bool full, sixteen_screen_rect_t* di
         showKey(now.held);
     now.slot = slot_;
     now.base = base_;
+    now.tracks = uint8_t(v_.tracks());
+    now.own = uint8_t(v_.ownTrack());
+    if (section_ != InOut || !now.tracks || (pick_ == 2 && !exists(kCarSrc, now.v)))
+        pick_ = 0;
+    now.pick = pick_;
 
     const int voice = voiceOf(now.v);
     full = full || !valid_ || now.lineup != shown_.lineup || (!now.lineup && voice != skin_.voice);
@@ -1036,8 +1110,8 @@ uint32_t VocoderScreen::paint(Canvas& host, bool full, sixteen_screen_rect_t* di
                 [[fallthrough]];
             case Chord: {
                 const bool played = any({kNote, kNote2, kNote3, kNote4, kNote5}) || now.slot != shown_.slot;
-                touch(played, kKeyRow);
-                touch(played || now.base != shown_.base || now.held != shown_.held, {kBed.x - 2, kBed.y - 2, kBed.w + 4, kBed.h + 4});
+                touch(played && !now.live, kKeyRow);
+                touch(played || now.base != shown_.base || now.held != shown_.held, ui::inset(now.live ? kSleepingBed : kBed, -2, -2));
                 break;
             }
             case Voice:
@@ -1062,7 +1136,9 @@ uint32_t VocoderScreen::paint(Canvas& host, bool full, sixteen_screen_rect_t* di
                 touch(any({kWave}), kWaves);
                 touch(any({kCutoff, kResonance}), {446, kStage.y, 328, kStage.h});
                 break;
-            default: touch(any({kModSrc, kCarSrc}), kStage);
+            default:
+                touch(any({kModSrc, kCarSrc, kVoiceTrack, kToneTrack}) || now.pick != shown_.pick || now.tracks != shown_.tracks ||
+                          now.own != shown_.own, kStage);
             }
         const RemotePage& page = bankFor(now.section, engineOf(now.v), now.live);
         const RemotePage& before = bankFor(shown_.section, engineOf(shown_.v), shown_.live);
@@ -1160,9 +1236,10 @@ bool VocoderScreen::pressed(int x, int y, const double* values)
         if ((next == Chord || next == Play) && next != section_)
             showKey(v_.heldNote() ? v_.heldNote() : int(value(notes[next == Chord ? slot_ : 0])));
         section_ = next;
+        pick_ = 0;
         return true;
     }
-    if (x < 204 && y >= ui::kPlate.y - 2 && y < 194)
+    if (x < 204 && y >= ui::kPlate.y - 2 && y < kStrip)
     {
         if (x < kPlateBack.x + kPlateBack.w)
             setVoice((voice + ui::VoiceCount - 1) % ui::VoiceCount);
@@ -1222,14 +1299,43 @@ bool VocoderScreen::pressed(int x, int y, const double* values)
         return set(kHissMode, std::clamp((x - kNoise.x) * 3 / kNoise.w, 0, 2));
     if (section_ == Synth && x < kFilterPlot.x - 10)
         return set(kWave, std::clamp((x - kWaves.x) * 3 / kWaves.w, 0, 2));
+    if (section_ == InOut && pick_)
+    {
+        const bool tone = pick_ == 2;
+        const VocoderParam route = tone ? kCarSrc : kModSrc, track = tone ? kToneTrack : kVoiceTrack;
+        const bool chosen = value(route) >= 3 + tone;
+        if (y >= sideKey(0).y - 3)
+        {
+            if (x >= kPicked.x - 30)
+                pick_ = 0;
+            else if (chosen && x < sideKey(2).x + sideKey(2).w + 6)
+                set(route, 3 + tone + std::clamp((x - 217) / 100, 0, 2));
+            return true;
+        }
+        if (y < trackKey(0).y - 6)
+            return true;
+        const int next = 1 + std::clamp((x - 215) / 69, 0, 7) + (y >= trackKey(8).y - 3 ? 8 : 0);
+        if (next > int(v_.tracks()) || next == int(v_.ownTrack()))
+            return true;
+        if (chosen && value(track) == next)
+            pick_ = 0; // a second tap takes it, as in the line-up
+        set(track, next);
+        return chosen || set(route, 3 + tone);
+    }
     if (section_ == InOut)
     {
-        const int line = std::clamp((y - 52) / 44, 0, 2);
+        const int line = std::clamp((y - 52) / 58, 0, 2);
         if (line < 2)
         {
             const int i = x < 319 ? -1 : std::clamp((x - 319) / 89, 0, 4), source = int(value(line ? kCarSrc : kModSrc)) - line;
             if (i < (line ? 0 : 1))
                 return true;
+            if (i == 4 && v_.tracks())
+            {
+                if (!line || exists(kCarSrc, values))
+                    pick_ = uint8_t(line + 1);
+                return true;
+            }
             // AUX steps through its three channels.
             const int next = i < 4 ? i - 1 : source < 3 ? 3 : 3 + (source - 2) % 3;
             return set(line ? kCarSrc : kModSrc, next + line);
@@ -1259,7 +1365,7 @@ void VocoderScreen::grab(int x, int y, const double* values)
         xParam_ = across;
         yParam_ = up && exists(up, values) ? up : 0;
     };
-    if (y >= 194)
+    if (y >= kStrip)
     {
         int i = 0;
         while (i < 5 && x >= dialColumn(i + 1).x)
@@ -1375,7 +1481,7 @@ void VocoderScreen::drag(int tx, int ty, PluginBase::Gesture g)
         return place(yParam_, (y - noiseY(0)) / (noiseY(1) - noiseY(0)));
     case Filter:
         place(xParam_, (x - kFilterLeft) / kFilterSpan);
-        return place(yParam_, (std::pow(10.f, (filterRow(0) - y) / 2.2f / 20) - kFilterPeak) / kFilterRange);
+        return place(yParam_, (std::pow(10.f, (filterRow(0) - y) / kFilterPerDb / 20) - kFilterPeak) / kFilterRange);
     default: return;
     }
 }

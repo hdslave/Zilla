@@ -65,21 +65,27 @@ struct DialLook
     double origin;      // where the light starts: 0, or .5 for a control that swings both ways
     int choices;        // 0 for a continuous control
 };
-constexpr int kDialY = 246;
+constexpr int kDialY = 260;
+// A small knob at `centre`, with its name and value to the right of it, in one column of the strip.
 void dial(Canvas& c, Rect column, int centre, const Skin& s, const DialLook& look);
 
 // ---- The robot, in its window ----
-constexpr Rect kWindow{10, 10, 186, 178}, kEyes{40, 44, 126, 44}, kMouth{58, 99, 90, 34};
-constexpr Rect kPlate{14, 146, 178, 38}, kLid{10, 10, 186, 26}; // the name plate, and the shaded strip for the title
+constexpr Rect kWindow{10, 10, 186, 220}, kEyes{33, 63, 141, 50}, kMouth{54, 124, 98, 37};
+constexpr Rect kPlate{14, 188, 178, 38}, kLid{10, 10, 186, 26}; // the name plate, and the shaded strip for the title
 struct Gaze
 {
     float x, y;       // 0..1, where the finger or the dials point it
     bool shut, awake; // Hold closes the eyes. They glow when a voice comes in
 };
 void robot(Canvas& c, const Skin& s);
-// Drawn where the face of the robot at (x, y) is, at that scale: 1 in the window, smaller on a card.
-void eyes(Canvas& c, int voice, const Gaze& gaze, float x = 0, float y = 0, float scale = 1);
-constexpr int kMouthSteps = 15;
+// Drawn on a face at (x, y) and that size. The first is the robot in the window, and a card shows a smaller one.
+struct Face
+{
+    float x, y, scale;
+};
+constexpr Face kFace{-10.3f, 14.9f, 1.1f};
+void eyes(Canvas& c, int voice, const Gaze& gaze, Face face = kFace);
+constexpr int kMouthSteps = 17;
 Rect mouthBar(int voice, int i);
 // words: what the robot says instead of the voice, or null.
 void mouth(Canvas& c, const Skin& s, const uint8_t* steps, const char* words);
@@ -101,4 +107,6 @@ struct Keyboard
     bool live, numbered;  // numbered: print the slots on their keys
 };
 void piano(Canvas& c, Rect bed, const Skin& s, const Keyboard& k);
+// The machine's sixteen pads over the keys. The glass between them is dark but not solid: a key played below shines through.
+void pads(Canvas& c, Rect r, const Skin& s);
 } // namespace zilla::panel

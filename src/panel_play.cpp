@@ -87,4 +87,18 @@ void piano(Canvas& c, Rect bed, const Skin& s, const Keyboard& k)
         }
 }
 
+void pads(Canvas& c, Rect r, const Skin& s)
+{
+    c.plate(r, 10, black, black, 190);
+    const Rect bed = inset(r, 8, 8);
+    for (int row = 0; row < 4; ++row)
+        for (int i = 0; i < 4; ++i)
+        {
+            const Rect across = cell(bed, i, 4, 6), down = cell({bed.y, 0, bed.h, 0}, row, 4, 6);
+            const Rect pad{across.x, down.x, across.w, down.w};
+            c.plate(pad, 4, mix(s.accent, white, 60), mix(s.accent, black, 70));
+            c.plate(inset(pad, 2, 2), 3, mix(s.accent, black, 110), mix(s.accent, black, 160));
+        }
+}
+
 } // namespace zilla::panel

@@ -51,12 +51,12 @@ struct PluginDef
     const RemotePage* pages;
     uint32_t pageCount;
     bool effect;          // true: a main stereo input as well as the main stereo output (SPEC 3, Audio)
-    bool auxInput;        // true: a second, non-main stereo input port (silence from hosts that do not route it)
+    uint8_t auxInputs;    // further stereo input ports after the main one (silence from hosts that do not route them)
     uint8_t stateVersion; // the first byte of the saved state; raise it when the meaning of a saved value changes
 };
 
 
-constexpr uint32_t kMaxParams = 37;
+constexpr uint32_t kMaxParams = 39;
 constexpr uint32_t kMaxFrames = 64; // the largest block: hosts call activate(rate, 1, 64) (SPEC 3, Audio)
 
 // The number of parameters in a table, for PluginDef::paramCount; a table larger than kMaxParams does not compile.

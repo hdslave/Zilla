@@ -4,7 +4,7 @@
 // filter bank with diode-style envelope followers, a sibilance (unvoiced noise) path, analog component tolerance, a
 // warm output stage, and a built-in Kerf-style five-voice carrier synth: five oscillators (Note + Note2..Note5)
 // summed into one resonant low-pass.
-// The modulator and the carrier are routable: each can come from the main input, the optional aux input, or the
+// The modulator and the carrier are routable: each can come from the main input, another track (Aux), or the
 // built-in voice (carrier only). The editor shares its active encoder bank with the host.
 #pragma once
 
@@ -17,6 +17,7 @@
 
 #include <sixteen/audio-input.h>
 #include <sixteen/screen-v1.h>
+#include <sixteen/track-input.h>
 
 #include <atomic>
 #include <vector>
@@ -72,12 +73,14 @@ class VocoderScreen
         uint8_t gaze[2];   // where the eyes look, in steps of about a third of a pixel
         uint8_t moving[2]; // the controls the plate explains, or 0
         int8_t slot, base;
+        uint8_t pick, tracks, own; // the open track picker (1 the voice's, 2 the tone's), and the host's tracks
     };
     void endDrag();
     void reconcile();
     void draw(Canvas& c, const View& now) const;        // everything, inside the canvas's clip
     void drawStage(Canvas& c, const View& now) const;
     static const char* words(const View& now);
+    void drawTracks(Canvas& c, const View& now) const;
     void drawLineup(Canvas& c, const View& now) const;
     bool pressed(int x, int y, const double* values);   // a finger lands on something that acts at once
     void grab(int x, int y, const double* values);      // ... or on something it can move
@@ -104,6 +107,7 @@ class VocoderScreen
     Section section_ = Play;
     bool lineup_ = false;
     int8_t slot_ = 0, base_ = 36;
+    uint8_t pick_ = 0;
     int silence_ = 0;
     Drag drag_ = Idle;
     int8_t dragShape_ = 0;
@@ -130,6 +134,9 @@ class Vocoder final : public PluginBase
     static constexpr uint32_t kControlFrames = 16; // the control rate: envelopes, tuning and the bank coefficients
 
     bool liveInput() const { return inputSource_ == SIXTEEN_INPUT_EXTERNAL; }
+    // The host's tracks, when it can feed them to Aux, and the one Zilla is on. 0: none.
+    uint32_t tracks() const { return tracks_; }
+    uint32_t ownTrack() const { return ownTrack_; }
     VocoderScreen& screen() { return screen_; }
     bool loadPreset(const char* key); // [main]
     uint8_t bandLevel(uint32_t band) const
@@ -165,6 +172,18 @@ class Vocoder final : public PluginBase
         int prev = 0;
         Ramp fade;
     };
+    struct Stereo
+    {
+        const float* l = nullptr;
+        const float* r = nullptr;
+    };
+    // One Aux: the voice's or the tone's. A change of track fades out, asks the host for the other one, and fades in.
+    struct Feed
+    {
+        uint32_t asked = 0;
+        Ramp gain;
+        float faded[2][kControlFrames];
+    };
     struct Bands // coefficients and state of the two 16-band, 4-pole filter banks
     {
         // Two stagger-tuned 2-pole stages per channel: A = stage 1, B = stage 2. Band 0 is a 2-pole
@@ -185,13 +204,17 @@ class Vocoder final : public PluginBase
     };
 
     void setRoute(Route& r, int source);
+    uint32_t trackFor(int feed) const;
+    uint32_t wantedTrack(uint32_t port); // [audio] what the host puts on that input next
+    void settleFeeds();
+    Stereo take(Feed& feed, const Stereo& port, uint32_t from, uint32_t n);
     void controlTick();
     void updateBankCoefficients(float shift, float spread, float sharp, float tolerance);
     void updateVoiceTuning(float cutoff, float resonance);
     void clearAudioState(); // all filter and follower state, and the oscillator phase
     void clearFilters();    // filter and follower state only (the idle path keeps the oscillator phase)
-    void renderSpan(uint32_t from, uint32_t to, const float* inL, const float* inR, const float* auxL,
-                    const float* auxR, float* outL, float* outR);
+    void renderSpan(uint32_t from, uint32_t to, const float* inL, const float* inR, const Stereo& voicePort,
+                    const Stereo& tonePort, float* outL, float* outR);
     void fillCarrier(const float* left, const float* right, const float* auxL,
                      const float* auxR, uint32_t n);
     void updateDigitalControl();
@@ -218,6 +241,7 @@ class Vocoder final : public PluginBase
 
     Bands bands_;
     Route modRoute_, carRoute_;
+    Feed feeds_[2]; // the voice, the tone
     bool hold_ = false;
     int wave_ = 0;
 
@@ -431,6 +455,7 @@ class Vocoder final : public PluginBase
     Vocalist vocalist_;
     PitchGuide guide_;
     uint32_t inputSource_ = SIXTEEN_INPUT_NONE;
+    uint32_t tracks_ = 0, ownTrack_ = 0;
     Ramp padGate_;
     float bends_[kVoices]{};
     std::atomic<uint8_t> heldNote_{0};

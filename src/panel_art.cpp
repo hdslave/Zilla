@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace zilla::panel
@@ -24,6 +25,7 @@ const Robot robots[VoiceCount] = {
 namespace
 {
 constexpr float kFaceX = 103, kPi = 3.14159265f;
+constexpr Ink kReason = 0xffa7adb1;
 
 Ink scaled(Ink ink, float by)
 {
@@ -48,7 +50,7 @@ struct Turn
             }
     }
 };
-constexpr int kTurnPerPixel = 29; // at the tube's radius
+constexpr int kTurnPerPixel = 50; // at the tube's radius
 } // namespace
 
 void Skin::wear(int v)
@@ -162,36 +164,52 @@ void dial(Canvas& c, Rect column, int centre, const Skin& s, const DialLook& loo
             {
                 // One lamp for each choice.
                 const int i = std::clamp(t * look.choices / kTurn, 0, look.choices - 1);
-                const int lamp = along(t, lamps[i] + 60, lamps[i + 1] - 60);
+                const int lamp = along(t, lamps[i] + 100, lamps[i + 1] - 100);
                 glow = lamp * (i == int(look.position * (look.choices - 1) + .5) ? 256 : 44) >> 8;
             }
             else if (live)
-                glow = std::max({glow, along(t, from, to) * 224 >> 8, along(t, tip - 74, tip + 74)});
+                glow = std::max({glow, along(t, from, to) * 224 >> 8, along(t, tip - 120, tip + 120)});
             if (live)
                 out[x] = add(out[x], dim(s.tube[tube[x]], glow));
             else
                 out[x] = add(out[x], dim(0xffffff, tube[x] * glow >> 8));
         }
     }
-    label(c, {column.x + 2, 197, column.w - 4, 11}, look.name, 11, live ? s.text : s.off);
-    const Rect cap{centre - 23, kDialY - 12, 46, 24};
-    const int size = std::strlen(look.number) <= 3 ? 16 : 14;
-    if (live)
+    // The mark on the knob points at the light.
+    const float turnTo = float((135 + 270 * look.position) * kPi / 180), dx = std::cos(turnTo), dy = std::sin(turnTo);
+    c.stroke(centre + .5f + 4 * dx, kDialY + .5f + 4 * dy, centre + .5f + 10 * dx, kDialY + .5f + 10 * dy, live ? white : s.off, 3);
+
+    // The last column stops short of the screw in the corner.
+    const Rect words{centre + 25, 239, std::min(column.x + column.w - 3, 767) - centre - 25, 11};
+    label(c, words, look.name, 11, live ? s.text : s.off, -1);
+    if (!live)
     {
-        label(c, {cap.x, cap.y - (look.unit[0] ? 3 : 0), cap.w, cap.h}, look.number, size, white);
-        label(c, {centre - 16, kDialY + 9, 32, 9}, look.unit, 8, s.accent);
-        return;
+        // The reason, in the place of the value: on one line, or on two of the most even length.
+        const auto width = [](const char* text) { return Canvas::textWidth(text, 10); };
+        if (width(look.reason) <= words.w)
+            return label(c, {words.x, 257, words.w, 11}, look.reason, 10, kReason, -1);
+        char lines[2][24] = {}, first[24];
+        int widest = 1 << 20;
+        for (const char* gap = std::strchr(look.reason, ' '); gap; gap = std::strchr(gap + 1, ' '))
+        {
+            std::snprintf(first, sizeof first, "%.*s", int(gap - look.reason), look.reason);
+            if (const int wide = std::max(width(first), width(gap + 1)); wide < widest)
+            {
+                widest = wide;
+                std::snprintf(lines[0], sizeof lines[0], "%s", first);
+                std::snprintf(lines[1], sizeof lines[1], "%s", gap + 1);
+            }
+        }
+        label(c, {words.x, 254, words.w, 10}, lines[0], 10, kReason, -1);
+        return label(c, {words.x, 267, words.w, 10}, lines[1], 10, kReason, -1);
     }
-    label(c, {cap.x, cap.y - 3, cap.w, cap.h}, look.number, size, s.off);
-    // The reason, on a tag across the foot of the dial.
-    int size2 = 10;
-    while (size2 > 8 && Canvas::textWidth(look.reason, size2) > column.w - 14)
-        --size2;
-    const int w = Canvas::textWidth(look.reason, size2) + 14;
-    const Rect tag{std::clamp(centre - w / 2, column.x + 1, std::max(column.x + 1, column.x + column.w - w - 1)), 266, w, 17};
-    c.plate(tag, 5, 0xff63686c, 0xff4b4f53);
-    c.plate(inset(tag, 1, 1), 4, 0xff1c1f21, 0xff141618);
-    label(c, tag, look.reason, size2, 0xffc6cbce);
+    // The unit follows the number on one line.
+    int size = 17;
+    while (size > 10 && Canvas::textWidth(look.number, size) + (look.unit[0] ? 4 + Canvas::textWidth(look.unit, 10) : 0) > words.w)
+        --size;
+    c.text(words.x, 275 - size, look.number, size, white);
+    if (look.unit[0])
+        c.text(words.x + Canvas::textWidth(look.number, size) + 4, 265, look.unit, 10, s.accent);
 }
 
 // ---- The robot ------------------------------------------------------------------------------------------------
@@ -206,8 +224,9 @@ void robot(Canvas& c, const Skin& s)
             c.row(y)[x] = 0xff000000 | dim(c.row(y)[x], 256 - shade);
 }
 
-void eyes(Canvas& c, int voice, const Gaze& g, float ox, float oy, float k)
+void eyes(Canvas& c, int voice, const Gaze& g, Face face)
 {
+    const float ox = face.x, oy = face.y, k = face.scale;
     const Robot& r = robots[voice];
     const Ink accent = r.accent, light = mix(accent, white, 150);
     const int power = g.awake ? 256 : 120;

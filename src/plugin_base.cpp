@@ -428,27 +428,27 @@ struct Glue
     }
 
     // clap.audio-ports: an instrument has one main stereo output; an effect also one main stereo input, which the
-    // host may give as the same buffer as the output ("in place"). An effect that asks for an aux input offers a
-    // second, non-main stereo input after the main one (SPEC 3.3: hosts that do not route it feed it silence).
+    // host may give as the same buffer as the output ("in place"). An effect that asks for aux inputs offers them
+    // as non-main stereo inputs after the main one (SPEC 3.3: hosts that do not route them feed them silence).
     static uint32_t portCount(const clap_plugin_t* p, bool input)
     {
         const auto& s = self(p);
         if (! input)
             return 1;
-        return s.def_.effect ? (s.def_.auxInput ? 2u : 1u) : 0u;
+        return s.def_.effect ? 1u + s.def_.auxInputs : 0u;
     }
     static bool port(const clap_plugin_t* p, uint32_t index, bool input, clap_audio_port_info_t* info)
     {
         const auto& s = self(p);
-        if (input ? (! s.def_.effect || index >= (s.def_.auxInput ? 2u : 1u)) : index != 0)
+        if (index >= portCount(p, input))
             return false;
         *info = {};
         info->id = index;
         info->channel_count = 2;
         info->port_type = CLAP_PORT_STEREO;
-        if (input && index == 1)
+        if (index)
         {
-            std::snprintf(info->name, sizeof info->name, "%s", "Aux input");
+            std::snprintf(info->name, sizeof info->name, "%s", index == 1 ? "Aux input" : "Tone input");
             info->flags = 0;
             info->in_place_pair = CLAP_INVALID_ID;
         }

@@ -8,6 +8,7 @@
 #include <sixteen/audio-input.h>
 #include <sixteen/screen.h>
 #include <sixteen/screen-v1.h>
+#include <sixteen/track-input.h>
 
 #include <algorithm>
 #include <array>
@@ -233,6 +234,7 @@ struct Spec
     std::function<float(uint64_t, int, int)> sig; // (frame, channel 0/1, port 0 main / 1 aux)
     std::vector<std::pair<uint64_t, uint64_t>> spans; // empty: sound everywhere
     bool aux = true;
+    std::function<float(uint32_t, uint64_t, int)> track = nullptr; // (track, frame, channel) of a host that feeds tracks
     std::vector<Event> events;
     std::vector<uint32_t> blocks; // cycle of block sizes; empty: 64
     int64_t steadyBase = 0;
@@ -243,6 +245,12 @@ struct Run
     std::vector<float> l, r;
     int sleeps = 0;
     int continues = 0;
+    struct Ask
+    {
+        uint64_t frame;
+        uint32_t voice, tone;
+    };
+    std::vector<Ask> wanted; // block by block, from a host that feeds tracks
 };
 
 float signalAt(const Spec& s, uint64_t f, int ch, int port)
@@ -295,11 +303,28 @@ Run render(Instance& in, const Spec& s, const clap_event_header_t* first = nullp
         float* inLp[2] = {inL, inR};
         float* auxLp[2] = {auxL, auxR};
         float* outLp[2] = {outL, outR};
-        clap_audio_buffer_t inputs[2]{};
+        alignas(16) float toneL[64]{}, toneR[64]{};
+        if (s.track)
+        {
+            const auto* feed = static_cast<const sixteen_plugin_track_input_t*>(in.p->get_extension(in.p, SIXTEEN_EXT_TRACK_INPUT));
+            const uint32_t wanted[] = {feed->wanted(in.p, 1), feed->wanted(in.p, 2)};
+            for (uint32_t i = 0; i < n; ++i)
+            {
+                auxL[i] = wanted[0] ? s.track(wanted[0], pos + i, 0) : 0;
+                auxR[i] = wanted[0] ? s.track(wanted[0], pos + i, 1) : 0;
+                toneL[i] = wanted[1] ? s.track(wanted[1], pos + i, 0) : 0;
+                toneR[i] = wanted[1] ? s.track(wanted[1], pos + i, 1) : 0;
+            }
+            run.wanted.push_back({pos, wanted[0], wanted[1]});
+        }
+        float* toneLp[2] = {toneL, toneR};
+        clap_audio_buffer_t inputs[3]{};
         inputs[0].data32 = inLp;
         inputs[0].channel_count = 2;
         inputs[1].data32 = auxLp;
         inputs[1].channel_count = 2;
+        inputs[2].data32 = toneLp;
+        inputs[2].channel_count = 2;
         clap_audio_buffer_t outputs[1]{};
         outputs[0].data32 = outLp;
         outputs[0].channel_count = 2;
@@ -330,7 +355,7 @@ Run render(Instance& in, const Spec& s, const clap_event_header_t* first = nullp
         pr.frames_count = n;
         pr.transport = &tr;
         pr.audio_inputs = inputs;
-        pr.audio_inputs_count = s.aux ? 2 : 1;
+        pr.audio_inputs_count = s.track ? 3 : s.aux ? 2 : 1;
         pr.audio_outputs = outputs;
         pr.audio_outputs_count = 1;
         pr.in_events = &ie.list;
@@ -788,25 +813,27 @@ void testMeta()
 {
     std::printf("-- metadata, parameters, state, presets\n");
     Instance in;
-    check(in.count() == 37, "37 parameters");
+    check(in.count() == 39, "39 parameters");
     for (uint32_t i = 0; i < in.count(); ++i)
     {
         clap_param_info_t info{};
         check(in.params->get_info(in.p, i, &info), "param info");
-        check(info.id == i + 1, "parameter ids are 1..37 in order");
+        check(info.id == i + 1, "parameter ids are 1..39 in order");
         check(info.max_value > info.min_value, "ranges");
         char text[64];
         check(in.params->value_to_text(in.p, info.id, info.default_value, text, sizeof text), "value text");
     }
     clap_audio_port_info_t pi{};
-    check(in.ports->count(in.p, true) == 2 && in.ports->count(in.p, false) == 1, "2 inputs, 1 output");
+    check(in.ports->count(in.p, true) == 3 && in.ports->count(in.p, false) == 1, "3 inputs, 1 output");
     check(in.ports->get(in.p, 0, true, &pi) && (pi.flags & CLAP_AUDIO_PORT_IS_MAIN) && pi.channel_count == 2,
           "main input stereo");
-    check(in.ports->get(in.p, 1, true, &pi) && ! (pi.flags & CLAP_AUDIO_PORT_IS_MAIN) && pi.channel_count == 2,
-          "aux input stereo, not main");
+    for (uint32_t i : {1u, 2u})
+        check(in.ports->get(in.p, i, true, &pi) && ! (pi.flags & CLAP_AUDIO_PORT_IS_MAIN) && pi.channel_count == 2 &&
+              !std::strcmp(pi.name, i == 1 ? "Aux input" : "Tone input"), "aux inputs stereo, not main");
+    check(!in.ports->get(in.p, 3, true, &pi) && !in.ports->get(in.p, 1, false, &pi), "no other ports");
     check(in.ports->get(in.p, 0, false, &pi) && (pi.flags & CLAP_AUDIO_PORT_IS_MAIN) && pi.channel_count == 2,
           "main output stereo");
-    check(in.pages->count(in.p) == 6, "six encoder pages");
+    check(in.pages->count(in.p) == 7, "seven encoder pages");
     clap_remote_controls_page_t page{};
     const struct { const char* name; clap_id ids[8]; } pages[] = {
         {"Voice", {3, 4, 5, 37, 22, 29, CLAP_INVALID_ID, CLAP_INVALID_ID}},
@@ -814,8 +841,9 @@ void testMeta()
         {"Synth", {12, 14, 15, 16, 17, 18, CLAP_INVALID_ID, CLAP_INVALID_ID}},
         {"Chord", {13, 25, 26, 27, 28, 17, CLAP_INVALID_ID, CLAP_INVALID_ID}},
         {"In/Out", {19, 20, 32, 9, 21, 6, CLAP_INVALID_ID, CLAP_INVALID_ID}},
-        {"Engine", {30, 31, 36, 35, 33, 34, 1, 2}}};
-    for (uint32_t i = 0; i < 6; ++i)
+        {"Engine", {30, 31, 36, 35, 33, 34, 1, 2}},
+        {"Tracks", {1, 38, 2, 39, CLAP_INVALID_ID, CLAP_INVALID_ID, CLAP_INVALID_ID, CLAP_INVALID_ID}}};
+    for (uint32_t i = 0; i < 7; ++i)
         check(in.pages->get(in.p, i, &page) && !std::strcmp(page.page_name, pages[i].name) &&
               std::equal(page.param_ids, page.param_ids + 8, pages[i].ids), "encoder pages follow the panel's tabs");
 
@@ -849,7 +877,7 @@ void testMeta()
     in.set(4, 0.5);
     in.set(9, 1.0);
     auto bytes = in.saveState();
-    check(bytes.size() == 447 && bytes[0] == 2, "state size");
+    check(bytes.size() == 471 && bytes[0] == 2, "state size");
     auto legacy = bytes;
     legacy.resize(375);
     legacy[0] = 1;
@@ -898,6 +926,13 @@ void testMeta()
     check(old.saveState() == glass.saveState(), "Glass and Detail survive recall");
     old.loadState(previous);
     check(old.saveState() == crystal.saveState(), "35-control states use Crystal and zero Detail");
+    auto trackless = bytes;
+    trackless.resize(447);
+    trackless[1] = 37;
+    old.set(38, 5);
+    old.set(39, 6);
+    old.loadState(trackless);
+    check(old.saveState() == bytes, "37-control states use no track");
     Instance b;
     b.loadState(bytes);
     check(b.saveState() == bytes, "state bytes stable");
@@ -2246,6 +2281,165 @@ void testSleep()
 
 // Holds control_state.h to the audio: in every engine, and in every state that puts controls to sleep, a control the
 // panel grays out must change nothing and one it leaves lit must change something.
+// Other tracks as the voice and the tone, from a host with the track-input extension.
+void testTracks()
+{
+    std::printf("-- other tracks as inputs\n");
+    const auto talk = makeTalk(88200);
+    const auto feedOf = [](Instance& in) {
+        return static_cast<const sixteen_plugin_track_input_t*>(in.p->get_extension(in.p, SIXTEEN_EXT_TRACK_INPUT));
+    };
+    const auto voice = [&](uint64_t f, int ch) { return (ch ? .7f : 1.f) * talk[(f + 41000 + 90 * ch) % talk.size()]; };
+    const auto saw = [](uint64_t f, int ch) { return float(.4 * (2 * std::fmod(double(f) * (ch ? 111 : 110) / 44100, 1.0) - 1)); };
+    using Patch = std::vector<std::pair<clap_id, double>>;
+    {
+        Instance in;
+        const auto* feed = feedOf(in);
+        check(feed && feed->struct_size == sizeof *feed && feed->version == SIXTEEN_TRACK_INPUT_VERSION, "track input offered");
+        const auto wants = [&](const Patch& patch, uint32_t count = 16) {
+            Instance one;
+            for (auto [id, v] : patch)
+                one.set(id, v);
+            feedOf(one)->set_tracks(one.p, count, 1);
+            one.activate();
+            check(feedOf(one)->wanted(one.p, 0) == 0 && feedOf(one)->wanted(one.p, 3) == 0, "only the two aux inputs ask for tracks");
+            return std::pair{feedOf(one)->wanted(one.p, 1), feedOf(one)->wanted(one.p, 2)};
+        };
+        check(wants({}) == std::pair{0u, 0u}, "a new Zilla asks for no track");
+        check(wants({{38, 5}, {39, 7}}) == std::pair{0u, 0u}, "nor does one whose inputs are elsewhere");
+        check(wants({{1, 3}, {2, 4}, {38, 5}, {39, 7}}) == std::pair{5u, 7u}, "the voice on aux 1, the tone on aux 2");
+        check(wants({{1, 5}, {2, 6}, {38, 16}, {39, 16}}) == std::pair{16u, 16u}, "one track may feed both");
+        check(wants({{1, 3}, {38, 12}}, 8) == std::pair{0u, 0u}, "a track the host lacks");
+        check(wants({{1, 3}, {38, 5}}, 0) == std::pair{0u, 0u}, "a host without tracks");
+        for (double mode : {3, 5})
+            check(wants({{30, mode}, {1, 3}, {2, 4}, {38, 5}, {39, 7}}) == std::pair{5u, 0u}, "Droid and Daft make their own tone");
+        char text[32];
+        double v = 0;
+        check(in.params->value_to_text(in.p, 38, 12, text, sizeof text) && !std::strcmp(text, "Track 12") &&
+              in.params->text_to_value(in.p, 39, "track 7", &v) && v == 7 && in.params->text_to_value(in.p, 38, "Off", &v) && v == 0 &&
+              !in.params->text_to_value(in.p, 38, "Track 17", &v), "track names read both ways");
+    }
+
+    // A track sounds as the same audio does through the main input, whole or one side, whatever the block sizes.
+    struct Way
+    {
+        const char* name;
+        Patch main, tracks;
+        bool split;
+    };
+    const Way ways[] = {{"voice", {}, {{1, 3}, {38, 5}}, false},
+                        {"left", {{1, 1}}, {{1, 4}, {38, 5}}, false},
+                        {"right", {{1, 2}}, {{1, 5}, {38, 5}}, false},
+                        {"voice and tone", {{1, 1}, {2, 3}}, {{1, 4}, {38, 5}, {2, 6}, {39, 7}}, true}};
+    for (double mode : {2, 4, 0, 1})
+        for (const auto& way : ways)
+        {
+            const auto play = [&](bool tracks, std::vector<uint32_t> blocks = {}) {
+                Instance in;
+                in.set(30, mode);
+                for (auto [id, v] : tracks ? way.tracks : way.main)
+                    in.set(id, v);
+                Spec s;
+                s.frames = 16384;
+                s.blocks = std::move(blocks);
+                s.sig = [&, tracks](uint64_t f, int ch, int port) {
+                    return tracks || port ? 0.f : way.split && ch ? saw(f, 1) : voice(f, ch);
+                };
+                if (tracks)
+                {
+                    feedOf(in)->set_tracks(in.p, 16, 1);
+                    s.track = [&](uint32_t t, uint64_t f, int ch) { return t == 5 ? voice(f, ch) : t == 7 ? saw(f, ch) : 1.f; };
+                }
+                in.activate();
+                return render(in, s);
+            };
+            const Run direct = play(false), fed = play(true), cut = play(true, {1, 7, 64, 16, 33});
+            check(rmsOf(direct, 4096, 16384) > 1e-4, "the reference sounds");
+            check(maxDiff(direct, fed) < 1e-7, way.name); // Mix rounds once more against a dry signal
+            check(cut.l == fed.l && cut.r == fed.r, "and in any block size");
+        }
+
+    // A new track comes in under a short fade. The old one is still asked for until it has faded out.
+    {
+        const auto jump = [&](bool fade) {
+            Instance in;
+            in.set(30, 0);
+            in.set(1, 3);
+            in.set(38, 5);
+            feedOf(in)->set_tracks(in.p, 16, 1);
+            in.activate();
+            Spec s;
+            s.frames = 16384;
+            // The same step, taken by the plug-in between two tracks or by one track itself.
+            s.track = [&, fade](uint32_t t, uint64_t f, int) { return fade ? t == 5 ? .5f : -.5f : f < 8192 ? .5f : -.5f; };
+            if (fade)
+                s.events = {{8192, 38, 6}};
+            return render(in, s);
+        };
+        const Run faded = jump(true), hard = jump(false);
+        size_t at = 0;
+        while (at < faded.wanted.size() && faded.wanted[at].voice == 5)
+            ++at;
+        const double ms = at < faded.wanted.size() ? (double(faded.wanted[at].frame) - 8192) / 44.1 : -1;
+        check(ms > 5 && ms < 15 && faded.wanted[at].voice == 6 && faded.wanted.back().voice == 6, "the old track fades out first");
+        const double soft = peakOf(faded, 8192, 9500), loud = peakOf(hard, 8192, 9500);
+        std::printf("  a change of track: %.1f ms, thump %.1f dB below a hard switch\n", ms, 20 * std::log10(loud / soft));
+        check(soft < .2 * loud, "a change of track does not thump");
+    }
+    // A voice that moves back to the input keeps its track until it has faded out.
+    {
+        Instance in;
+        in.set(1, 3);
+        in.set(38, 5);
+        feedOf(in)->set_tracks(in.p, 16, 1);
+        in.activate();
+        Spec s;
+        s.frames = 8192;
+        s.track = [&](uint32_t, uint64_t f, int ch) { return voice(f, ch); };
+        s.events = {{4096, 1, 0}};
+        const Run left = render(in, s);
+        uint64_t last = 0;
+        for (const auto& ask : left.wanted)
+            if (ask.voice == 5)
+                last = ask.frame;
+        check(last > 4096 + 220 && last < 4096 + 1024 && left.wanted.back().voice == 0, "a track is let go once it has faded");
+    }
+    // Asleep, a change needs no fade, and the new track wakes the robot.
+    {
+        Instance in;
+        in.set(1, 3);
+        in.set(38, 5);
+        feedOf(in)->set_tracks(in.p, 16, 1);
+        in.activate();
+        Spec s;
+        s.frames = 44100;
+        s.track = [&](uint32_t t, uint64_t f, int ch) { return t == 6 ? voice(f, ch) : 0.f; };
+        const Run idle = render(in, s);
+        check(idle.sleeps > 0 && peakOf(idle) == 0, "a silent track lets Zilla sleep");
+        s.frames = 8192;
+        s.events = {{0, 38, 6}};
+        const Run awake = render(in, s);
+        check(awake.wanted[0].voice == 5 && awake.wanted[1].voice == 6 && rmsOf(awake, 2048, 8192) > 1e-3, "and the next one wakes it");
+    }
+    // The tracks belong to the song, not to a factory preset.
+    {
+        Instance in;
+        in.set(38, 5);
+        in.set(39, 7);
+        check(in.preset("night-express") && in.value(1) == 0 && in.value(38) == 5 && in.value(39) == 7, "a preset keeps the track numbers");
+        in.set(1, 4);
+        in.set(2, 4);
+        check(in.preset("clockwork") && in.value(1) == 4 && in.value(2) == 0 && in.value(30) == 4, "and a voice that comes from a track");
+        check(in.preset("track-carrier") && in.value(1) == 4 && in.value(2) == 4, "and brings its own kind of tone");
+        in.set(38, 0);
+        check(in.preset("clockwork") && in.value(1) == 0, "aux without a track is a preset's own business");
+        Instance copy;
+        in.set(38, 12);
+        copy.loadState(in.saveState());
+        check(copy.value(38) == 12 && copy.value(39) == 7, "a project keeps both tracks");
+    }
+}
+
 void testControlState()
 {
 #ifndef SP16PLUGINS_UNIT // thousands of short renders: a desktop build proves the table for both
@@ -2263,7 +2457,8 @@ void testControlState()
                             {"Planet", {{30, 3}, {31, 1}}}, {"Circuit", {{30, 3}, {31, 1}, {35, 1}}}, {"Daft", {{30, 5}}}};
     const Case states[] = {{"as is", {}}, {"one note", {{25, 0}}}, {"external carrier", {{2, 1}}}, {"buzz", {{23, 0}}},
                            {"hiss", {{23, 2}}}, {"no balance", {{24, 0}}}, {"hold", {{9, 1}}}, {"dry", {{6, 0}}},
-                           {"no sibilance", {{10, 0}}}, {"live input", {}}};
+                           {"no sibilance", {{10, 0}}}, {"live input", {}},
+                           {"tracks", {{1, 3}, {2, 4}, {38, 2}, {39, 3}}}, {"voice track", {{1, 3}, {38, 2}}}};
     constexpr uint64_t from = 8820, frames = 22050;
     const auto talk = makeTalk(88200);
     struct Tally
@@ -2289,6 +2484,14 @@ void testControlState()
                 s.sig = [&](uint64_t f, int ch, int port) -> float {
                     return port ? 0 : ch ? .8f * talk[(f + 41037) % talk.size()] : talk[(f + 41000) % talk.size()];
                 };
+                if (in.value(38) > 0) // a voice on every track, each at another point of the phrase
+                {
+                    static_cast<const sixteen_plugin_track_input_t*>(in.p->get_extension(in.p, SIXTEEN_EXT_TRACK_INPUT))
+                        ->set_tracks(in.p, 16, 1);
+                    s.track = [&](uint32_t track, uint64_t f, int ch) {
+                        return (ch ? .8f : 1.f) * talk[(f + 41000 + 37 * ch + 1000 * track) % talk.size()];
+                    };
+                }
                 if (in.value(9) > .5) // Hold needs a sound to catch
                 {
                     in.set(9, 0);
@@ -2334,7 +2537,8 @@ void testControlState()
                 {
                     double v = p.min_value + position * (p.max_value - p.min_value);
                     v = stepped ? std::round(v) : v;
-                    if ((id == zilla::kModSrc && v >= 3) || (id == zilla::kCarSrc && v >= 4))
+                    if ((id == zilla::kModSrc && v >= 3 && values[zilla::kVoiceTrack - 1] == 0) ||
+                        (id == zilla::kCarSrc && v >= 4 && values[zilla::kToneTrack - 1] == 0))
                         continue; // nothing is plugged into the aux input
                     const Run moved = play(id, v);
                     double e = 0;
@@ -2381,11 +2585,11 @@ void testScreen()
     // Where a finger goes on the unit's canvas.
     enum { Play, Voice, Speech, Synth, Chord, InOut };
     const auto tabX = [](int i) { return 245 + 77 * i; };
-    constexpr int tabs = 24, holdX = 712, plate = 165, back = 35, names = 103, next = 171, dials = 246, fixX = 491, fixY = 153;
-    constexpr int dialX[] = {48, 184, 321, 458, 595, 732};
+    constexpr int tabs = 24, holdX = 712, plate = 207, back = 35, names = 103, next = 171, dials = 260, fixX = 491, fixY = 172;
+    constexpr int dialX[] = {58, 184, 321, 458, 595, 722}, knobs[] = {28, 143, 280, 417, 554, 687};
     const auto cardX = [](int i) { return 78 + 156 * (i % 5); };
     const auto cardY = [](int i) { return 70 + 142 * (i / 5); };
-    constexpr Rect window{10, 10, 186, 178};
+    constexpr Rect window{10, 10, 186, 220};
 
     Instance in;
     in.activate();
@@ -2457,7 +2661,7 @@ void testScreen()
     };
 
     // Sound moves the mouth and wakes the eyes, and nothing else. Without sound the robot says so.
-    constexpr Rect mouth{66, 104, 74, 24}, eyes{44, 46, 118, 40};
+    constexpr Rect mouth{62, 130, 82, 25}, eyes{38, 66, 130, 44};
     const auto lamps = [&](Rect r) { return count(r, bright); };
     const int word = lamps(mouth), asleep = lamps(eyes);
     check(word > 60, "a silent robot says that no voice comes in");
@@ -2520,14 +2724,14 @@ void testScreen()
     const int ids[] = {3, 5, 7, 8, 37, 6};
     for (int i = 0; i < 6; ++i)
     {
-        const int id = ids[i], y = i == 5 ? 275 : 210;
+        const int id = ids[i], y = i == 5 ? 284 : 224;
         const double old = in.value(id);
         check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, dialX[i], dials) && in.value(id) == old, "dial grabs without a jump");
         check(in.screen->touch(in.p, SIXTEEN_TOUCH_MOVE, 399, y) &&
               in.screen->touch(in.p, SIXTEEN_TOUCH_UP, 399, y) && in.value(id) != old, "dial keeps its initial column");
         update("dial repaint");
-        check(std::count_if(rects.begin(), rects.end(), [](const auto& r) { return r.y >= 190 && r.width <= 140; }) == 1 &&
-              within({window, {0, 194, 780, 91}}), "one dial repaints only its own column, and the eyes that follow it");
+        check(std::count_if(rects.begin(), rects.end(), [](const auto& r) { return r.y >= 230 && r.width <= 140; }) == 1 &&
+              within({window, {0, 236, 780, 49}}), "one dial repaints only its own column, and the eyes that follow it");
         checkIncremental();
         gRedraws.store(0);
         in.set(id, old);
@@ -2539,7 +2743,7 @@ void testScreen()
     check(in.saveState() == fresh, "host turns restore the patch");
     // A control that swings both ways is easy to put back in the middle.
     in.set(3, 4);
-    slide(dialX[0], 230, dialX[0], 244);
+    slide(dialX[0], 240, dialX[0], 254);
     check(in.value(3) == 0, "Shift catches at 0");
 
     // Choices: a tap steps, a drag turns through them, and a drifting tap is still a tap.
@@ -2588,17 +2792,17 @@ void testScreen()
         update("picture repaint", line);
         checkIncremental(line);
     };
-    constexpr Rect face{26, 40, 154, 90};
+    constexpr Rect face{26, 44, 154, 126};
     for (int t = 0; t < 6; ++t)
         rub(t, face, 3, 5);
-    rub(Voice, {233, 80, 516, 80}, 3, 5);
-    rub(Speech, {230, 80, 110, 90}, 7, 0);
-    rub(Speech, {372, 80, 90, 90}, 8, 0);
-    rub(Speech, {559, 100, 180, 70}, 11, 10);
-    rub(Synth, {481, 80, 238, 60}, 15, 16);
+    rub(Voice, {233, 82, 516, 120}, 3, 5);
+    rub(Speech, {230, 86, 110, 130}, 7, 0);
+    rub(Speech, {372, 86, 90, 130}, 8, 0);
+    rub(Speech, {559, 114, 180, 100}, 11, 10);
+    rub(Synth, {481, 84, 238, 64}, 15, 16);
     check(in.saveState() == fresh, "the pictures touch nothing else");
     // A finger that lands on a grip picks it up where it is, and one that lands elsewhere calls it over.
-    for (auto [tab, x, y] : {std::array{int(Voice), 491, 120}, {Speech, 280, 84}, {Speech, 652, 152}, {Synth, 680, 110}})
+    for (auto [tab, x, y] : {std::array{int(Voice), 491, 142}, {Speech, 280, 86}, {Speech, 652, 189}, {Synth, 680, 120}})
     {
         tap(tabX(tab), tabs);
         check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, x + 9, y - 6), "grab a grip");
@@ -2622,7 +2826,7 @@ void testScreen()
             in.set(5, sharp);
             update("the voice picture");
             std::vector<uint32_t> part;
-            for (int y = 80; y < 166; ++y)
+            for (int y = 80; y < 206; ++y)
                 part.insert(part.end(), &sf.px[size_t(y) * sf.stride + 225], &sf.px[size_t(y) * sf.stride + 400]);
             return part;
         };
@@ -2682,7 +2886,7 @@ void testScreen()
     sc.sig = testSignal;
     render(in, sc);
     update("bands repaint");
-    check(within({window, {217, 72, 548, 100}}), "sound repaints the face and the bands");
+    check(within({window, {217, 72, 548, 142}}), "sound repaints the face and the bands");
     checkIncremental();
     tap(tabX(Play), tabs);
 
@@ -2703,8 +2907,8 @@ void testScreen()
     const auto white = [](int i) { return int(219 + 36.27 * i + 18); };
     const auto slot = [](int i) { return int(283 + 83.2 * (i + .5)); };
     const auto shape = [](int i) { return 335 + 104 * i; };
-    constexpr int row = 70, low = 168, high = 110, octaveDown = 247, octaveUp = 735;
-    constexpr Rect bed{217, 91, 548, 94};
+    constexpr int row = 73, low = 205, high = 130, octaveDown = 247, octaveUp = 735;
+    constexpr Rect bed{217, 96, 548, 132};
     tap(white(2), low);
     check(in.value(13) == 40, "a key of the play page tunes the robot");
     tap(white(5), low);
@@ -2770,7 +2974,7 @@ void testScreen()
     const auto litKeys = [&] { // counted along the feet of the white keys
         int lit = 0;
         for (int i = 0; i < 15; ++i)
-            lit += count({white(i) - 14, 180, 6, 1}, [&](uint32_t p) { return (p >> 16 & 255) > (p & 255) + 60; }) > 3;
+            lit += count({white(i) - 14, 223, 6, 1}, [&](uint32_t p) { return (p >> 16 & 255) > (p & 255) + 60; }) > 3;
         return lit;
     };
     check(litKeys() == 2, "the pad's key lights beside the robot's own");
@@ -2845,7 +3049,7 @@ void testScreen()
     robotTest(8);
     // The metal above the dials takes the colours of the robot that is on now.
     const auto metal = [&] {
-        const auto* row = &sf.px[size_t(191) * sf.stride];
+        const auto* row = &sf.px[size_t(235) * sf.stride];
         return std::vector<uint32_t>(row + 210, row + 770);
     };
     auto worn = metal();
@@ -2863,14 +3067,14 @@ void testScreen()
     for (int i = 0; i < 6; ++i)
         tap(next, plate); // Lex Planet
     rub(Play, face, 33, 34);
-    rub(Play, {240, 90, 300, 70}, 33, 34);
+    rub(Play, {240, 94, 300, 110}, 33, 34);
     const double shift = in.value(3);
     check(in.screen->selector_turn(in.p, 1) && in.value(33) > 6.8 && in.value(3) == shift, "the selector turns Delay here");
     in.set(33, 6.8);
     tap(next, plate);
     tap(next, plate); // Daft
     rub(Play, face, 3, 20);
-    rub(Voice, {233, 80, 516, 80}, 3, 0);
+    rub(Voice, {233, 82, 516, 120}, 3, 0);
     tap(tabX(Play), tabs);
     check(in.screen->selector_turn(in.p, 1) && in.value(13) == 46, "and the note of Daft");
     in.set(13, 45);
@@ -2884,7 +3088,7 @@ void testScreen()
     // Routing.
     tap(tabX(InOut), tabs);
     const auto route = [](int i) { return int(321 + 88.8 * (i + .5)); };
-    constexpr int voiceRow = 74, toneRow = 118, splitRow = 162;
+    constexpr int voiceRow = 81, toneRow = 139, splitRow = 197;
     tap(390, splitRow);
     check(in.value(1) == 1 && in.value(2) == 3, "split sends L to the voice and R to the tone");
     writePpm(std::string(outDir) + "/screen-split.ppm", sf);
@@ -2952,7 +3156,7 @@ void testScreen()
     check(in.saveState() == fresh, "and changes nothing by itself");
 
     // What is drawn gray is what control_state.h calls inactive, on every dial of every tab in every engine.
-    const auto litDial = [&](int i) { return count({dialX[i] - 23, 232, 46, 24}, [](uint32_t p) { return p == ui::white; }) > 0; };
+    const auto litDial = [&](int i) { return count({knobs[i] + 25, 254, 60, 22}, [](uint32_t p) { return p == ui::white; }) > 0; };
     int gray = 0, live = 0;
     std::vector<bool> reached(kParamCount + 1);
     for (int state = 0; state < 6; ++state)
@@ -2981,8 +3185,8 @@ void testScreen()
             }
         }
     std::printf("  dials drawn gray %d, lit %d\n", gray, live);
-    // The other seven are the robots, the two sources and Hold.
-    for (clap_id id : {1, 2, 9, 30, 31, 35, 36})
+    // The other nine are the robots, the two sources with their tracks, and Hold.
+    for (clap_id id : {1, 2, 9, 30, 31, 35, 36, 38, 39})
     {
         check(!reached[id], "a control has one place");
         reached[id] = true;
@@ -3071,9 +3275,9 @@ void testScreen()
     tapSmall(tabX(InOut), tabs);
     expectBank(banks[InOut]);
     in.screen->on_close(in.p);
-    check(remoteChanges > 12 && in.pages->count(in.p) == 6, "close restores six normal pages");
+    check(remoteChanges > 12 && in.pages->count(in.p) == 7, "close restores seven normal pages");
     std::vector<bool> paged(kParamCount + 1);
-    for (uint32_t i = 0; i < 6; ++i)
+    for (uint32_t i = 0; i < 7; ++i)
     {
         clap_remote_controls_page_t page{};
         check(in.pages->get(in.p, i, &page), "normal page");
@@ -3082,6 +3286,100 @@ void testScreen()
                 paged[id] = true;
     }
     check(std::count(paged.begin(), paged.end(), true) == kParamCount, "the normal pages reach every parameter");
+
+    // A picture of the pads lies over the keys they play: sixteen lit squares, and no words.
+    {
+        constexpr Rect pads{425, 66, 132, 132};
+        const auto isLit = [&](int x, int y) {
+            const uint32_t p = live1.px[size_t(y) * live1.stride + x];
+            return std::max({p >> 16 & 255, p >> 8 & 255, p & 255}) > 90;
+        };
+        int lit = 0, dark = 0;
+        for (int row = 0; row < 4; ++row)
+            for (int i = 0; i < 4; ++i)
+            {
+                const int x = pads.x + 23 + 30 * i, y = pads.y + 23 + 30 * row;
+                lit += isLit(x, y);
+                dark += (i == 3 || !isLit(x + 14, y)) && (row == 3 || !isLit(x, y + 14));
+            }
+        check(lit == 16 && dark == 16, "the sleeping keys carry a picture of sixteen pads");
+        const auto coloured = [&](int x, int y) {
+            const uint32_t p = live1.px[size_t(y) * live1.stride + x], r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255;
+            return std::max({r, g, b}) > std::min({r, g, b}) + 50;
+        };
+        check(coloured(white(14), 210) && !coloured(white(13), 210), "and a played key still lights beside them");
+    }
+
+    // The track picker, on track 1 of a host with sixteen.
+    {
+        Instance on;
+        const auto* feed = static_cast<const sixteen_plugin_track_input_t*>(on.p->get_extension(on.p, SIXTEEN_EXT_TRACK_INPUT));
+        feed->set_tracks(on.p, 16, 1);
+        on.activate();
+        on.screen->on_open(on.p, 780, 285);
+        Surface part(780, 285), whole(780, 285);
+        check(screenDirtyOk(on, part, true, 1, n, rects), "a page of a host with tracks");
+        const auto press = [&](int x, int y, int line = __builtin_LINE()) {
+            on.screen->touch(on.p, SIXTEEN_TOUCH_DOWN, x, y);
+            on.screen->touch(on.p, SIXTEEN_TOUCH_UP, x + 6, y + 6);
+            check(screenDirtyOk(on, part, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects), "picker repaint", line);
+            check(screenDirtyOk(on, whole, true, 1, n, rects) && whole.px == part.px, "the picker paints as a full render does", line);
+        };
+        const auto track = [&](int t, int line = __builtin_LINE()) { press(248 + 69 * ((t - 1) % 8), t > 8 ? 148 : 100, line); };
+        const auto is = [&](double source, double voiceTrack, double tone, double toneTrack) {
+            return on.value(1) == source && on.value(38) == voiceTrack && on.value(2) == tone && on.value(39) == toneTrack;
+        };
+        press(tabX(InOut), tabs);
+        const auto rows = part.px;
+        press(route(4), voiceRow);
+        check(part.px != rows && is(0, 0, 0, 0), "TRACK opens the picker and changes nothing yet");
+        writePpm(std::string(outDir) + "/screen-tracks.ppm", part);
+        track(1);
+        check(is(0, 0, 0, 0), "Zilla's own track cannot be chosen");
+        press(367, 200);
+        check(is(0, 0, 0, 0), "there is no side to choose without a track");
+        track(3);
+        check(is(3, 3, 0, 0), "a track feeds the voice");
+        track(16);
+        check(is(3, 16, 0, 0), "another tap tries another track");
+        press(467, 200);
+        check(is(5, 16, 0, 0), "its right side only");
+        press(700, 200);
+        check(is(5, 16, 0, 0) && part.px != rows, "DONE returns to the page, which names the track");
+        press(route(4), toneRow);
+        track(9);
+        check(is(5, 16, 4, 9), "a track feeds the tone");
+        const auto picking = part.px;
+        track(9);
+        check(is(5, 16, 4, 9) && part.px != picking, "a second tap on a track takes it");
+        press(route(0), toneRow);
+        press(route(1), voiceRow);
+        check(is(0, 16, 0, 9), "the other sources let go of the tracks and remember them");
+        press(route(4), toneRow);
+        const auto toneOpen = part.px;
+        on.set(30, 5);
+        check(screenDirtyOk(on, part, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects) && part.px != toneOpen, "Daft makes its own tone, so the picker closes");
+        const auto daft = part.px;
+        press(route(4), toneRow);
+        check(part.px == daft && is(0, 16, 0, 9), "and stays closed");
+        press(route(4), voiceRow);
+        const auto sixteen = part.px;
+        on.deactivate();
+        feed->set_tracks(on.p, 8, 1);
+        on.activate();
+        check(screenDirtyOk(on, part, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects) && screenDirtyOk(on, whole, true, 1, n, rects) &&
+              whole.px == part.px && part.px != sixteen, "a host with eight tracks offers eight");
+        press(tabX(InOut), tabs);
+        on.deactivate();
+        feed->set_tracks(on.p, 16, 1);
+        on.activate();
+        check(screenDirtyOk(on, part, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects) && part.px == daft, "a tab leaves the picker");
+        on.deactivate();
+        feed->set_tracks(on.p, 0, 0);
+        on.activate();
+        check(screenDirtyOk(on, part, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects) && screenDirtyOk(on, whole, true, 1, n, rects) &&
+              whole.px == part.px && part.px != daft, "without tracks the page offers AUX");
+    }
 
     // Any size a host offers stays inside its canvas.
     for (const auto& size : {std::pair{240, 90}, {320, 285}, {780, 90}, {96, 32}, {1280, 468}})
@@ -3865,6 +4163,7 @@ int main(int argc, char** argv)
     testEnvelopeAndHold();
     testVoices();
     testSleep();
+    testTracks();
     testControlState();
     testScreen();
     testFormants();

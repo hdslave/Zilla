@@ -27,6 +27,8 @@ Daft / After Hours
   Load After Hours, choose IN L or IN R on IN/OUT, and sing one voice at
   line level while holding pads in SCALE mode. Play up to five notes.
   The last release silences the output. No THRU track is needed.
+  A MIDI keyboard on the track's MIDI IN channel plays like the pads.
+  Zilla does not follow the sustain pedal. Use HOLD.
   The PITCH strip or MIDI wheel bends the played notes in Daft,
   Classic 16, Future, Intergalactic, Clockwork and Droid. MIDI wheel
   range is two semitones up or down.
@@ -50,25 +52,28 @@ Vocoder routing
 Send line-level speech to a THRU track. For a preamp on the left input,
 use LINE IN L and Mod src In L. Leave Carrier on Voice. For a synth on
 the right and speech on the left of a stereo input, load Send Split.
-Keep Mix fully wet. Track Carrier needs a host that routes the aux input.
+Keep Mix fully wet. For Track Carrier, choose
+a track for the tone on IN/OUT.
 
 The panel
   The robot on the left is the voice you play. There are nine.
-    Drag its face like an XY pad. The plate below shows both values.
+    It is an XY pad: slide a finger over it. The plate below shows both
+    values.
     The arrows go to the robot before or after. Tap its name to see all
     nine: one tap lets you hear a robot, a second tap or DONE goes back.
     Its mouth shows the voice, or says what it is waiting for.
     Its eyes close on HOLD.
 
   Six pages share the rest. Each has a picture you can touch, over six
-  dials that sit above the six knobs. Turn a knob or drag its dial up and
-  down. While it moves, the plate under the robot says what it does. A
-  dial with separate lamps is a choice. Tap it for the next one.
+  small knobs that sit above the six encoders. Turn an encoder or drag
+  its knob up and down. While it moves, the plate under the robot says
+  what it does. A knob with separate lamps is a choice. Tap it for the
+  next one.
 
-  A GRAY control does nothing right now. The tag on it says why, such as
-  NOT IN DROID, SYNTH IS OFF or HOLD IS ON. When a whole picture sleeps,
-  it offers a button that sets it right. You can still turn a gray
-  control to prepare it.
+  A GRAY control does nothing right now. The reason stands in place of its
+  value, such as NOT IN DROID, SYNTH IS OFF or HOLD IS ON. When a whole
+  picture sleeps, it offers a button that sets it right. You can still turn
+  a gray control to prepare it.
 
   Turn the selector for Shift, Daft's note or the Lex Delay.
   Push it or tap HOLD to sustain. The compact chain keeps knob 6 for the
@@ -100,14 +105,23 @@ Inputs
   built-in voice and brings back your stored chord. Robo and Daft use
   only the voice, so their TONE row is gray.
 
-Two tracks on DriftOS
+Listen to another track
+  This needs a host with org.sixteen.track-input/1. DriftOS 0.0.7
+  and earlier do not have it. There the button reads AUX and is silent.
+  Tap TRACK in the VOICE or TONE row and choose any of the 16 tracks.
+  BOTH, LEFT and RIGHT choose the side Zilla hears. DONE goes back.
+  Pull the fader of that track down to hear only the robot. Do not mute
+  it: a muted track gives the robot nothing.
+  On a PLUGIN track, the pads play the notes while another track speaks.
+  Zilla cannot listen to its own track. Factory presets leave the track
+  numbers alone.
+
+Two tracks through one send, on every DriftOS
   Put Zilla on a SEND FX slot. Send both tracks to that same slot.
   Pan the modulator track hard left and the carrier track hard right.
   Choose Retro or Future. Tap IN/OUT, then SPLIT L / R. Keep Mix at 100%.
   SPLIT sets just the two inputs. Tap it again to put them back.
   SWAP reverses the sides. The mixer's pan also affects dry audio.
-  Zilla sees the channels on the bus. Set track assignments in DriftOS.
-  Aux receives silence in DriftOS. Use it on hosts with a second input.
 
 Notes
   PLAY has the keyboard. Touch or slide to play the robot. SOLO, FIFTH,

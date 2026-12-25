@@ -47,10 +47,12 @@ enum VocoderParam : clap_id
     kReturn,
     kDelayVoice,
     kFutureVoice,
-    kDetail
+    kDetail,
+    kVoiceTrack, // which track feeds the voice's Aux, and which one the tone's. 0: none
+    kToneTrack
 };
 constexpr int kVocalistMode = 5;
-constexpr uint32_t kParamCount = kDetail;
+constexpr uint32_t kParamCount = kToneTrack;
 inline uint32_t paramIndex(VocoderParam id)
 {
     return id - 1;

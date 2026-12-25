@@ -31,9 +31,9 @@ def rgb565(im):
 robots = [Image.open(f"{src}/robots/{n}.png").convert("RGB") for n in VOICES]
 with open(out, "wb") as f:
     f.write(gray("base") + gray("frames"))
-    f.write(gray("ring", (321 - 40, 246 - 40, 321 + 40, 285)))
+    f.write(gray("ring", (280 - 25, 260 - 25, 280 + 25, 260 + 25)))
     for im in robots:
-        f.write(rgb565(im.resize((194, 184), Image.LANCZOS).crop((4, 3, 190, 181))))
+        f.write(rgb565(im.resize((213, 282), Image.LANCZOS).crop((13, 27, 199, 247))))
     for im in robots:  # 148 x 96: the whole head, without the neck
-        f.write(rgb565(im.crop((22, 40, 794, 541)).resize((148, 96), Image.LANCZOS)))
+        f.write(rgb565(im.crop((22, 192, 794, 693)).resize((148, 96), Image.LANCZOS)))
     print(f.tell(), "bytes")

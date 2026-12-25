@@ -244,6 +244,23 @@ bool balanceFromText(const char* t, double* out)
     return true;
 }
 
+void trackText(double v, char* out, uint32_t size)
+{
+    const int track = int(v + 0.5);
+    std::snprintf(out, size, track ? "Track %d" : "Off", track);
+}
+bool trackFromText(const char* t, double* out)
+{
+    if (!std::strcmp(t, "Off") || !std::strcmp(t, "off"))
+        return *out = 0, true;
+    t += std::strcspn(t, "0123456789");
+    const int track = std::atoi(t);
+    if (track < 1 || track > 16)
+        return false;
+    *out = track;
+    return true;
+}
+
 const ParamInfo kVocoderParams[kParamCount] = {
     {kModSrc, "Mod src", 0, 5, 0, kChoice, modSrcText, modSrcFromText},
     {kCarSrc, "Carrier", 0, 6, 0, kChoice, carSrcText, carSrcFromText},
@@ -282,6 +299,8 @@ const ParamInfo kVocoderParams[kParamCount] = {
     {kDelayVoice, "Delay voice", 0, 1, 0, kChoice, delayVoiceText, delayVoiceFromText},
     {kFutureVoice, "Future voice", 0, 1, 0, kChoice, futureVoiceText, futureVoiceFromText},
     {kDetail, "Detail", 0, 1, 0, kAuto, units::percentText, units::percentFromText},
+    {kVoiceTrack, "Voice track", 0, 16, 0, kAuto | CLAP_PARAM_IS_STEPPED, trackText, trackFromText},
+    {kToneTrack, "Tone track", 0, 16, 0, kAuto | CLAP_PARAM_IS_STEPPED, trackText, trackFromText},
 };
 
 // The same groups, in the same order, as the panel's pages. Hosts show these while the panel is closed.
@@ -292,6 +311,7 @@ const RemotePage kVocoderPages[] = {
     {"Chord", {kNote, kNote2, kNote3, kNote4, kNote5, kGlide, kNone, kNone}},
     {"In/Out", {kDrive, kTone, kWidth, kHold, kGain, kMix, kNone, kNone}},
     {"Engine", {kMode, kRoboStyle, kFutureVoice, kDelayVoice, kDelay, kReturn, kModSrc, kCarSrc}},
+    {"Tracks", {kModSrc, kVoiceTrack, kCarSrc, kToneTrack, kNone, kNone, kNone, kNone}},
 };
 
 const char* const kVocoderFeatures[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_INSTRUMENT,
@@ -315,8 +335,8 @@ const clap_plugin_descriptor_t kVocoderDescriptor = {
 namespace
 {
 // Version 2 uses keyed parameters. Missing Delay voice selects the 0.3.0 path.
-const PluginDef kVocoderDef = {&kVocoderDescriptor, kVocoderParams, paramCountOf(kVocoderParams), kVocoderPages, 6,
-                               true,  true, 2};
+const PluginDef kVocoderDef = {&kVocoderDescriptor, kVocoderParams, paramCountOf(kVocoderParams), kVocoderPages, 7,
+                               true,  2,    2};
 
 // The 1979 Moog 16-channel vocoder (Model 327A / MBVO, designed by Harald Bode) splits the program with a low
 // channel from 50 to 159 Hz and fifteen bands of four semitones (a major third) from 159 Hz to 5080 Hz. Those edges
@@ -539,6 +559,8 @@ bool Vocoder::onActivate(double sampleRate)
         antiAlias_[i].set(0.098f * sampleRate, (2.0f - (i ? 0.765367f : 1.847759f)) / 1.9f, sampleRate);
     modRoute_.fade.setLength(rampSamples);
     carRoute_.fade.setLength(rampSamples);
+    for (auto& feed : feeds_)
+        feed.gain.setLength(rampSamples);
     // The post-follower smoothing pole trims the rectifier's pitch-rate ripple (a fixed 2 ms, short enough to keep
     // the analyzer's few-millisecond response), and the tone split sits at 700 Hz.
     smCoef_ = 1.0f - static_cast<float>(std::exp(-1.0 / (0.002 * sampleRate)));
@@ -756,6 +778,7 @@ void Vocoder::onReset()
     modRoute_.fade.snap(1.0f);
     carRoute_.cur = carRoute_.prev = static_cast<int>(valueOf(kCarSrc) + 0.5f);
     carRoute_.fade.snap(1.0f);
+    settleFeeds();
 
     // Force every coefficient to be rebuilt.
     lastShift_ = lastSpread_ = lastSharp_ = lastTol_ = 1e9f;
@@ -894,6 +917,65 @@ void Vocoder::setRoute(Route& r, int source)
     r.cur = source;
     r.fade.snap(0.0f);
     r.fade.setTarget(1.0f);
+}
+
+// ---- Other tracks on the Aux inputs ----------------------------------------------------------------------------
+
+// The track a feed should carry now: none while nothing listens, so the host need not wake or copy one.
+uint32_t Vocoder::trackFor(int feed) const
+{
+    const Route& route = feed ? carRoute_ : modRoute_;
+    const int aux = feed ? 4 : 3;
+    if (feed && (engineMode_ == 3 || engineMode_ == kVocalistMode))
+        return 0; // Droid, Lex and Daft make their own tone
+    if (route.cur < aux)
+        return 0; // the feed still fades out before it lets go
+    const auto track = uint32_t(valueOf(feed ? kToneTrack : kVoiceTrack) + 0.5f);
+    return track <= tracks_ ? track : 0;
+}
+
+uint32_t Vocoder::wantedTrack(uint32_t port)
+{
+    if (port < 1 || port > 2)
+        return 0;
+    Feed& feed = feeds_[port - 1];
+    const uint32_t next = trackFor(int(port - 1));
+    if (next == feed.asked)
+        feed.gain.setTarget(1.0f);
+    else if (!feed.asked || (feed.gain.settled() && feed.gain.value() == 0))
+    {
+        feed.asked = next;
+        feed.gain.snap(0.0f);
+        feed.gain.setTarget(1.0f);
+    }
+    else
+        feed.gain.setTarget(0.0f);
+    return feed.asked;
+}
+
+// Nothing sounds, so there is nothing to fade.
+void Vocoder::settleFeeds()
+{
+    for (int i = 0; i < 2; ++i)
+    {
+        feeds_[i].asked = trackFor(i);
+        feeds_[i].gain.snap(1.0f);
+    }
+}
+
+Vocoder::Stereo Vocoder::take(Feed& feed, const Stereo& port, uint32_t from, uint32_t n)
+{
+    if (!port.l)
+        return {};
+    if (feed.gain.settled() && feed.gain.value() == 1.0f)
+        return {port.l + from, port.r + from};
+    for (uint32_t k = 0; k < n; ++k)
+    {
+        const float gain = feed.gain.fast();
+        feed.faded[0][k] = port.l[from + k] * gain;
+        feed.faded[1][k] = port.r[from + k] * gain;
+    }
+    return {feed.faded[0], feed.faded[1]};
 }
 
 // ---- Control rate (every 16 frames) ----------------------------------------------------------------------------
@@ -1934,8 +2016,8 @@ void Vocoder::addStereo(float* left, float* right, uint32_t n)
     sideTail_ = sideTail;
 }
 
-void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const float* inR, const float* auxL,
-                         const float* auxR, float* outL, float* outR)
+void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const float* inR, const Stereo& voicePort,
+                         const Stereo& tonePort, float* outL, float* outR)
 {
     uint32_t pos = from;
     while (pos < to)
@@ -1947,6 +2029,7 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
         }
         const uint32_t n = std::min<uint32_t>(to - pos, tickCountdown_);
 
+        const Stereo voice = take(feeds_[0], voicePort, pos, n), tone = take(feeds_[1], tonePort, pos, n);
         // Keep the common main stereo path inline.
         if (modRoute_.cur == 0 && modRoute_.fade.settled())
         {
@@ -1954,17 +2037,16 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
                 modBuf_[k] = 0.5f * (inL[pos + k] + inR[pos + k]);
         }
         else if (modRoute_.fade.settled())
-            readSpan(modBuf_, modRoute_.cur, inL, inR, auxL, auxR, pos, n);
+            readSpan(modBuf_, modRoute_.cur, inL + pos, inR + pos, voice.l, voice.r, 0, n);
         else
         {
             for (uint32_t k = 0; k < n; ++k)
             {
-                const uint32_t i = pos + k;
-                float mod = readInput(modRoute_.cur, inL, inR, auxL, auxR, i);
+                float mod = readInput(modRoute_.cur, inL + pos, inR + pos, voice.l, voice.r, k);
                 if (!modRoute_.fade.settled())
                 {
                     const float f = modRoute_.fade.next();
-                    const float prev = readInput(modRoute_.prev, inL, inR, auxL, auxR, i);
+                    const float prev = readInput(modRoute_.prev, inL + pos, inR + pos, voice.l, voice.r, k);
                     mod = prev + f * (mod - prev);
                 }
                 modBuf_[k] = mod;
@@ -2041,9 +2123,7 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
         }
         else
         {
-            const float* al = auxL ? auxL + pos : nullptr;
-            const float* ar = auxR ? auxR + pos : nullptr;
-            fillCarrier(inL + pos, inR + pos, al, ar, n);
+            fillCarrier(inL + pos, inR + pos, tone.l, tone.r, n);
             if (engineMode_ == 0)
             {
                 if (hissMode_ != 0 && hissGate_ > 0)
@@ -2226,10 +2306,22 @@ clap_process_status Vocoder::onProcess(const clap_process_t* p)
     if (p->audio_inputs_count < 1 || p->audio_outputs_count < 1 || !p->audio_inputs[0].data32 ||
         !p->audio_outputs[0].data32 || p->audio_inputs[0].channel_count < 1 || p->audio_outputs[0].channel_count < 1 ||
         !p->audio_inputs[0].data32[0] || !p->audio_outputs[0].data32[0] ||
-        (p->audio_outputs[0].channel_count > 1 && !p->audio_outputs[0].data32[1]) ||
-        (p->audio_inputs_count > 1 && p->audio_inputs[1].channel_count > 1 && p->audio_inputs[1].data32 &&
-         !p->audio_inputs[1].data32[1]))
+        (p->audio_outputs[0].channel_count > 1 && !p->audio_outputs[0].data32[1]))
         return CLAP_PROCESS_ERROR;
+    Stereo ports[2];
+    for (uint32_t i = 1; i < std::min(p->audio_inputs_count, 3u); ++i)
+    {
+        const auto& aux = p->audio_inputs[i];
+        if (!aux.data32 || aux.channel_count < 1)
+            continue;
+        if (aux.channel_count > 1 && !aux.data32[1])
+            return CLAP_PROCESS_ERROR;
+        ports[i - 1] = {aux.data32[0], aux.data32[aux.channel_count > 1]};
+    }
+    // Without a host that feeds tracks there is one Aux, for the voice and the tone.
+    if (!tracks_)
+        ports[1] = ports[0];
+    const Stereo &voice = ports[0], &tone = ports[1];
     const auto& in = p->audio_inputs[0];
     const auto& out = p->audio_outputs[0];
     const uint32_t frames = p->frames_count;
@@ -2241,14 +2333,6 @@ clap_process_status Vocoder::onProcess(const clap_process_t* p)
     const float* inR = in.channel_count > 1 ? in.data32[1] : inL;
     float* outL = out.data32[0];
     float* outR = out.channel_count > 1 ? out.data32[1] : nullptr;
-    const float* auxL = nullptr;
-    const float* auxR = nullptr;
-    if (p->audio_inputs_count > 1 && p->audio_inputs[1].data32 && p->audio_inputs[1].channel_count > 0)
-    {
-        auxL = p->audio_inputs[1].data32[0];
-        auxR = p->audio_inputs[1].channel_count > 1 ? p->audio_inputs[1].data32[1] : auxL;
-    }
-
     // Sleep needs only a threshold test. Check each distinct channel at
     // most once, stopping at the first active sample before any in-place write.
     auto silent = [frames](const float* channel) {
@@ -2257,8 +2341,8 @@ clap_process_status Vocoder::onProcess(const clap_process_t* p)
                 return false;
         return true;
     };
-    const bool silentInput = silent(inL) && (inR == inL || silent(inR)) &&
-                             (!auxL || (silent(auxL) && (auxR == auxL || silent(auxR))));
+    const auto quiet = [&](const Stereo& aux) { return !aux.l || (silent(aux.l) && (aux.r == aux.l || silent(aux.r))); };
+    const bool silentInput = silent(inL) && (inR == inL || silent(inR)) && quiet(voice) && (tone.l == voice.l || quiet(tone));
 
     // Resolve simultaneous chord edits together. An off per note and
     // a wildcard off must start the same release, on the same frame.
@@ -2287,6 +2371,7 @@ clap_process_status Vocoder::onProcess(const clap_process_t* p)
         }
         slices(p, [](uint32_t, uint32_t) {}, handle);
         applyNotes();
+        settleFeeds();
         padGate_.snap(guide_.key() ? 1.0f : 0.0f);
         clearFilters();
         publishLevels();
@@ -2301,7 +2386,7 @@ clap_process_status Vocoder::onProcess(const clap_process_t* p)
         {
             const uint32_t begin = from;
             while (from < to && std::fabs(inL[from]) <= 1e-6f && std::fabs(inR[from]) <= 1e-6f &&
-                   (!auxL || (std::fabs(auxL[from]) <= 1e-6f && std::fabs(auxR[from]) <= 1e-6f)))
+                   (!voice.l || (std::fabs(voice.l[from]) <= 1e-6f && std::fabs(voice.r[from]) <= 1e-6f)))
             {
                 outL[from] = 0;
                 if (outR)
@@ -2314,7 +2399,7 @@ clap_process_status Vocoder::onProcess(const clap_process_t* p)
                 tickCountdown_ = 0;
             }
         }
-        renderSpan(from, to, inL, inR, auxL, auxR, outL, outR);
+        renderSpan(from, to, inL, inR, voice, tone, outL, outR);
     }, handle);
     applyNotes();
 
@@ -2343,7 +2428,14 @@ bool Vocoder::loadPreset(const char* key)
     for (uint32_t i = 0; i < kVocoderPresetCount; ++i)
         if (! std::strcmp(kVocoderPresets[i].key, key))
         {
-            setAllFromMain(kVocoderPresets[i].values);
+            // The tracks belong to the song. A voice that comes from one stays on it.
+            double next[kParamCount];
+            std::copy_n(kVocoderPresets[i].values, kParamCount, next);
+            for (auto id : {kVoiceTrack, kToneTrack})
+                next[paramIndex(id)] = value(paramIndex(id));
+            if (next[paramIndex(kVoiceTrack)] > 0 && value(paramIndex(kModSrc)) >= 3)
+                next[paramIndex(kModSrc)] = value(paramIndex(kModSrc));
+            setAllFromMain(next);
             if (hostParams_)
                 hostParams_->rescan(host_, CLAP_PARAM_RESCAN_VALUES);
             if (hostPresetLoad_)
@@ -2367,6 +2459,20 @@ const void* Vocoder::onExtension(const char* id)
             sizeof(sixteen_plugin_audio_input_t), SIXTEEN_AUDIO_INPUT_VERSION,
             [](const clap_plugin_t* p, uint32_t source) {
                 static_cast<Vocoder*>(PluginBase::from(p))->inputSource_ = source;
+            }};
+        return &input;
+    }
+    if (!std::strcmp(id, SIXTEEN_EXT_TRACK_INPUT))
+    {
+        static const sixteen_plugin_track_input_t input = {
+            sizeof(sixteen_plugin_track_input_t), SIXTEEN_TRACK_INPUT_VERSION,
+            [](const clap_plugin_t* p, uint32_t count, uint32_t own) {
+                auto* v = static_cast<Vocoder*>(PluginBase::from(p));
+                v->tracks_ = std::min(count, 16u);
+                v->ownTrack_ = own;
+            },
+            [](const clap_plugin_t* p, uint32_t port) {
+                return static_cast<Vocoder*>(PluginBase::from(p))->wantedTrack(port);
             }};
         return &input;
     }

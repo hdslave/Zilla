@@ -63,6 +63,11 @@ inline const char* inactiveReason(VocoderParam id, const double* values, bool li
     using namespace control;
     const auto in = [id](uint64_t ids) { return (ids >> id & 1) != 0; };
     const auto at = [values](VocoderParam p) { return values[p - 1]; };
+    // A track number matters while its Aux is in use.
+    if (id == kVoiceTrack)
+        return at(kModSrc) < 3 ? "NOT ON A TRACK" : inactiveReason(kModSrc, values, liveInput);
+    if (id == kToneTrack)
+        return at(kCarSrc) < 4 ? "NOT ON A TRACK" : inactiveReason(kCarSrc, values, liveInput);
     const Engine engine = engineOf(values);
     if (in(unused[engine]))
         return absent[engine];

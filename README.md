@@ -18,7 +18,7 @@ The live input connection is per instance. On a PLUGIN track, the PITCH strip an
 
 ## Vocoders and robot voices
 
-![The Intergalactic robot speaking, with its keyboard and six dials](docs/screen.png)
+![The Intergalactic robot speaking, with its keyboard and six knobs](docs/screen.png)
 
 Each of the nine voices is a robot of its own, and the whole panel wears its colours. Load **Short Circuit** to try the Robo delay. Slide across the robot's face to change the delay time and up to make the echoes ring longer.
 
@@ -41,14 +41,14 @@ The [voice reference guide](docs/voicing.md) records the listening targets, mode
 
 **The robot on the left is the voice you play.** Each voice has its own.
 
-- **Drag its face** like an XY pad. Its eyes follow your finger, and the plate below shows the two values as you move. Across is Shift and up is Sharp. Lex Planet and Lex Circuit move Delay and Return instead, and Daft moves Shift and Tone.
+- **It is an XY pad.** Slide a finger over it: its eyes follow the finger, and the plate below shows the two values as you move. Across is Shift and up is Sharp. Lex Planet and Lex Circuit move Delay and Return instead, and Daft moves Shift and Tone.
 - **◀ and ▶** go to the robot before or after. **Tap its name** to see all nine: one tap lets you hear a robot, a second tap or DONE goes back to playing it. Your notes and settings stay as they are.
 - **Its mouth** shows the voice in bands: eleven for Intergalactic, ten for Clockwork, sixteen for the others. When nothing comes in, it says what it is waiting for: NO VOICE, PLAY PADS or MIX IS 0.
 - **Its eyes** light up with a voice and close on Hold.
 
-**Six pages** share the rest of the panel. Each has one picture you can touch, above six dials that sit over the six encoders.
+**Six pages** share the rest of the panel. Each has one large picture you can touch, over six small knobs that sit above the six encoders. A knob has its name and value beside it.
 
-| Page | The picture | Dials 1–6 |
+| Page | The picture | Knobs 1–6 |
 | --- | --- | --- |
 | **PLAY** | A keyboard with chord buttons. For the two Lex robots, the echoes | The ones you play most, see below |
 | **VOICE** | The voice filters, filled by what they let through. Drag the grip across from a giant to a tiny voice, and up from smooth to crisp words. Droid and Daft have no such filters, so theirs shows the last moments of your voice | Shift, Spread, Sharp, Detail, Tolerance, Gate |
@@ -57,7 +57,7 @@ The [voice reference guide](docs/voicing.md) records the listening targets, mode
 | **CHORD** | The keyboard with five numbered notes | Notes 1–5, Glide |
 | **IN/OUT** | Where the voice and the tone come from | Drive, Tone, Width, Gate, Gain, Mix |
 
-| Robot | Dials 1–6 on PLAY |
+| Robot | Knobs 1–6 on PLAY |
 | --- | --- |
 | Intergalactic, Clockwork, Classic 16 | Shift, Sharp, Attack, Release, Detail, Mix |
 | Crystal, Glass | Shift, Sharp, Width, Detail, Release, Mix |
@@ -65,17 +65,17 @@ The [voice reference guide](docs/voicing.md) records the listening targets, mode
 | Lex Planet, Lex Circuit | Delay, Return, Tone, Drive, Width, Mix |
 | Daft | Note (Fine on pads), Glide, Shift, Tone, Width, Mix |
 
-**Turn an encoder or drag its dial up and down.** While it moves, the plate under the robot says in a few words what it does. A dial with separate lamps is a choice: tap it for the next one. A finger that lands on a grip picks it up without a jump. Shift, Tone, Fine and Balance catch softly at their middle.
+**Turn an encoder or drag its knob up and down.** While it moves, the plate under the robot says in a few words what it does. A knob with separate lamps is a choice: tap it for the next one. A finger that lands on a grip picks it up without a jump. Shift, Tone, Fine and Balance catch softly at their middle.
 
 **HOLD** in the top row, or a push of the selector, sustains the sound. Turning the selector moves Shift by a semitone, Daft's note, or the Lex robots' Delay by 0.1 ms.
 
-The expanded editor offers one active bank to hosts that support CLAP remote-control updates. Closing it restores six normal pages. In DriftOS's compact device chain, the host reserves the last encoder for its slot mix. Expand Zilla for all six controls. Hosts without bank updates keep their own parameter mapping.
+The expanded editor offers one active bank to hosts that support CLAP remote-control updates. Closing it restores seven normal pages. In DriftOS's compact device chain, the host reserves the last encoder for its slot mix. Expand Zilla for all six controls. Hosts without bank updates keep their own parameter mapping.
 
 ### Lit and gray
 
 ![The picture says why it sleeps, with a button that wakes it](docs/carrier.png)
 
-**A gray control does nothing right now.** The tag on it says why, for example NOT IN DROID, SYNTH IS OFF or HOLD IS ON. When a whole picture sleeps, it tells you the reason and offers a button that sets it right, such as TURN SYNTH ON, SET MIX TO 100% or RELEASE HOLD. A page's name turns gray when all six of its dials do nothing.
+**A gray control does nothing right now.** The reason stands where its value was, for example NOT IN DROID, SYNTH IS OFF or HOLD IS ON. When a whole picture sleeps, it tells you the reason and offers a button that sets it right, such as TURN SYNTH ON, SET MIX TO 100% or RELEASE HOLD. A page's name turns gray when all six of its knobs do nothing.
 
 You can still turn a gray control to prepare it. It keeps its value and lights up when a change of robot, source or Hold brings it back.
 
@@ -115,18 +115,35 @@ A project that saved parameter values in 0.4.0 loads with Crystal selected and D
 
 ![A minor chord on the CHORD page](docs/keys.png)
 
-**PLAY** has the keyboard for a tune. Touch a key or slide across them while you speak. The robot holds the note after you lift your finger. A pad or MIDI note you hold lights up here too.
+**PLAY** has the keyboard for a tune. Touch a key or slide across them while you speak. The robot holds the note after you lift your finger. A pad or MIDI note you hold lights up here too. On a live PLUGIN track the pads play the robot, so the keys turn gray under a small picture of the pads and show what you play. A MIDI keyboard on the track's MIDI IN channel plays it in the same way, with up to five notes and the pitch wheel. Zilla does not follow the sustain pedal. Use HOLD.
 
 - **SOLO, FIFTH, MINOR** and **MAJOR** build a chord on your note. While one of them is lit, the whole chord moves with the key you play. Notes above C6 fold down an octave. A chord you made by hand stays where you put it.
 - **OCT−** and **OCT+** move the keyboard without retuning.
-- **CHORD** sets each note by hand. Tap one of the five numbered notes, then a key. Tap the lit key of an added note again to remove it. The first note spans C1–C7. The others reach C6. The dials also allow notes below C1.
+- **CHORD** sets each note by hand. Tap one of the five numbered notes, then a key. Tap the lit key of an added note again to remove it. The first note spans C1–C7. The others reach C6. The knobs also allow notes below C1.
 - Droid plays one note. The Lex robots and an outside tone use none, and the keyboard says why.
 
 ## Input routing
 
 The **IN/OUT** page shows both channels. **VOICE** (Mod src) is the voice, rhythm or other sound that shapes the effect. **TONE** (Carrier) is the pitched sound. Tap a source in either row. **SYNTH** is the built-in voice and brings back your stored chord. Robo and Daft use only the voice, so their TONE row is gray. They remember its setting for when you return.
 
-### Use a different track as the modulator
+### Listen to another track
+
+![The track picker, with track 3 as the voice and track 5 as the tone](docs/tracks.png)
+
+This needs a host with `org.sixteen.track-input/1`. DriftOS 0.0.7 and earlier do not have it.
+
+1. Tap **TRACK** in the VOICE row and choose any of the 16 tracks. It can be a vocal sample, a drum loop or a THRU track. Tap other tracks to compare them.
+2. **BOTH**, **LEFT** and **RIGHT** choose which side of that track Zilla hears. **DONE**, or a second tap on the lit track, goes back.
+3. For a tone from a track, such as a pad or a chord, do the same in the TONE row. A track that already feeds the other row says so.
+4. Pull the fader of that track down to hear only the robot. Zilla hears a track after its effects, pan and mute, and before its fader, so do not mute it: a muted track gives the robot nothing.
+
+Zilla can sit on any track or slot for this. On a PLUGIN track, the pads then play the notes while another track speaks. Zilla cannot listen to its own track. The track numbers are saved with the project, and a factory preset leaves them alone, together with a voice that comes from a track.
+
+On other hosts the button reads **AUX**. It uses the plug-in's second port where a host feeds it, and steps through both sides, left and right. A host that feeds nothing there gets silence, so the button is dim.
+
+### Two tracks through one send
+
+This works on every DriftOS.
 
 1. Put Zilla in a **SEND FX** slot. Choose Retro or Future. Send two tracks to that same slot.
 2. Pan the track you want as the modulator hard left. This could be a vocal sample, a drum loop or a THRU track. Pan the track carrying the chord or sustained tone hard right.
@@ -135,9 +152,9 @@ The **IN/OUT** page shows both channels. **VOICE** (Mod src) is the voice, rhyth
 
 ![Split showing both input channels and the pan instructions](docs/split.png)
 
-DriftOS takes its send after panning and before the track fader. Panning changes the dry stereo image too. Zilla sees the stereo bus and cannot read track numbers or move the mixer controls. The **Send Split** factory preset loads an entire patch. The **SPLIT L / R** button changes only the two sources.
+DriftOS takes its send after panning and before the track fader. Panning changes the dry stereo image too. The **Send Split** factory preset loads an entire patch. The **SPLIT L / R** button changes only the two sources.
 
-For a single mic with the built-in voice, insert Zilla on a THRU track, choose the matching line input and set the carrier to **SYNTH**. For two sources already wired left and right, use a stereo THRU track with **SPLIT L / R**. **AUX** uses the plug-in's second port on hosts that feed it, and steps through both sides, left and right. That port receives silence in DriftOS, so the button is dim.
+For a single mic with the built-in voice, insert Zilla on a THRU track, choose the matching line input and set the carrier to **SYNTH**. For two sources already wired left and right, use a stereo THRU track with **SPLIT L / R**.
 
 ## Voices
 
@@ -151,9 +168,9 @@ Lex plays the delay from the face, or from the grip on the first echo. Hold repe
 
 ## Controls
 
-Zilla has 37 automatable parameters across six pages. While the panel is closed, the pages follow the panel's, plus one for the engine and its inputs. A few controls stand on two of them. All 37 parameter IDs, factory keys and CLAP ID `com.hdslave.syllable` are unchanged. Four voices and two presets have new names since 0.4.5, and projects that use them open as before. Since 0.4.6 the file is `Zilla.clap`. Existing 0.3.0 states retain their delay settings and default to the Planet voice. Reload **Short Circuit** from the factory bank to hear the restored version. Version 0.3.0 ignores the new voice setting.
+Zilla has 39 automatable parameters. While the panel is closed, seven pages show them: the panel's six groups less PLAY, one for the engine and one for the tracks. A few controls stand on two of them. The first 37 parameter IDs, the factory keys and CLAP ID `com.hdslave.syllable` are unchanged. Four voices and two presets have new names since 0.4.5, and projects that use them open as before. Since 0.4.6 the file is `Zilla.clap`. Existing 0.3.0 states retain their delay settings and default to the Planet voice. Reload **Short Circuit** from the factory bank to hear the restored version. Version 0.3.0 ignores the new voice setting.
 
-State version 2 imports version 1. Old states with fewer than 32 controls load with Width off. Old active Lex patches recover Delay and Return from the original split and release settings. Reassign old host automation of those two controls to IDs 33 and 34. Versions before 0.3.0 cannot read version 2 states.
+State version 2 imports version 1. Old states with fewer than 32 controls load with Width off, and those with 37 load without tracks. Old active Lex patches recover Delay and Return from the original split and release settings. Reassign old host automation of those two controls to IDs 33 and 34. Versions before 0.3.0 cannot read version 2 states.
 
 ### Formant
 
@@ -219,7 +236,9 @@ Glide stands here again. Played pad notes replace the stored pitches on a live P
 | 33 | Delay | Lex delay time, 4–22 ms. Default 6.8 ms. |
 | 34 | Return | Lex feedback, 48–92%. Default 89%. |
 | 1 | Mod src | In L+R (default), In L, In R, Aux L+R, Aux L, Aux R. Where the voice comes from. |
+| 38 | Voice track | Off (default), Track 1–16. The track that feeds Mod src while it is on Aux. |
 | 2 | Carrier | Voice (the built-in synth, default), In L+R, In L, In R, Aux L+R, Aux L, Aux R. |
+| 39 | Tone track | Off (default), Track 1–16. The track that feeds Carrier while it is on Aux. |
 
 See the [earlier engineering archive](docs/engineering-0.1.md) for the original Classic 16 work. The recordings in the repository's `docs/demo/` predate this version.
 

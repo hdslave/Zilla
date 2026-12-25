@@ -20,7 +20,7 @@ def reset():
         s.cycles.device = 'GPU'
     except Exception: pass
     s.cycles.samples = SAMPLES; s.cycles.adaptive_threshold = .03; s.cycles.use_denoising = True
-    s.render.resolution_x, s.render.resolution_y = 816, 776
+    s.render.resolution_x, s.render.resolution_y = 816, 1080
     s.view_settings.view_transform = 'AgX'; s.view_settings.look = 'AgX - Medium High Contrast'
     s.render.image_settings.file_format = 'PNG'
     return s
@@ -102,7 +102,7 @@ def light(x, y, z, sx, sy, power, color, target=(0, 0, 0)):
     return o
 
 def stage(s, rim, back, key='fff1dd'):
-    cam = bpy.data.cameras.new('c'); cam.lens = 112; cam.sensor_width = 36
+    cam = bpy.data.cameras.new('c'); cam.lens = 112; cam.sensor_width = 36; cam.sensor_fit = 'HORIZONTAL'
     co = bpy.data.objects.new('c', cam); bpy.context.collection.objects.link(co)
     co.location = (0, -11.6, -.22); co.rotation_euler = (math.pi / 2, 0, 0); s.camera = co
     w = bpy.data.worlds.new('w'); s.world = w; w.use_nodes = True

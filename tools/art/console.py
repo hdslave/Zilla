@@ -8,9 +8,10 @@ OUT = target
 W, H = 780, 285
 X = lambda px: px / 100 - 3.9
 Z = lambda py: 1.425 - py / 100
-HERO, STAGE = (6, 6, 194, 186, 12), (208, 48, 566, 142, 10)
+HERO, STAGE = (6, 6, 194, 228, 12), (208, 48, 566, 186, 10)
 TABS = [(208 + 77 * i, 6, 74, 36, 7) for i in range(6)] + [(674, 6, 76, 36, 7)]
-WELLS = [48, 184, 321, 458, 595, 732]; WELL_Y, WELL_R = 246, 36
+WELLS = [28, 143, 280, 417, 554, 687]; WELL_Y, WELL_R = 260, 21   # a small knob, with its name and value on the right
+GROOVES = [115, 252, 389, 526, 663]
 
 def loop(curve, pts):
     s = curve.splines.new('POLY'); s.points.add(len(pts) - 1); s.use_cyclic_u = True
@@ -49,21 +50,21 @@ def build(part):
     holes = [rounded(*HERO), rounded(*STAGE)] + [rounded(*t) for t in TABS] + [circle(x, WELL_Y, WELL_R) for x in WELLS]
     sheet(face, [outer] + holes, 0, .07, .022)
     box(dark, 0, .30, 0, 10, .1, 5, 0)
-    sheet(glassy, [rounded(200, 40, 580, 158, 10)], .10, .01, 0)
+    sheet(glassy, [rounded(200, 40, 580, 200, 10)], .10, .01, 0)
     for t in TABS: sheet(key, [rounded(t[0] + 2, t[1] + 2, t[2] - 4, t[3] - 4, 5)], .02, .05, .02)
     for x in WELLS:
-        cyl(dark, X(x), .12, Z(WELL_Y), .40, .04, bevel=0)
-        cyl(cap, X(x), .02, Z(WELL_Y), .262, .16, bevel=.035); ring(steel, X(x), -.045, Z(WELL_Y), .256, .006)
+        cyl(dark, X(x), .12, Z(WELL_Y), .24, .04, bevel=0)
+        cyl(cap, X(x), .02, Z(WELL_Y), .14, .16, bevel=.03); ring(steel, X(x), -.045, Z(WELL_Y), .134, .005)
     # ornament: vents beside HOLD, screws, and grooves between the dials
     for i in range(4): box(dark, X(765), -.09, Z(12 + 8 * i), .16, .06, .035, .01)
-    for x, y in ((8, 200), (8, 277), (772, 200), (772, 277)): cyl(steel, X(x), -.095, Z(y), .038, .03, bevel=.01, verts=32); box(dark, X(x), -.114, Z(y), .05, .01, .010, 0, (0, .7, 0))
-    for a, b in zip(WELLS, WELLS[1:]): box(dark, X((a + b) / 2), -.088, Z(240), .014, .02, .66, 0)
+    for x, y in ((7, 241), (7, 279), (773, 241), (773, 279)): cyl(steel, X(x), -.095, Z(y), .038, .03, bevel=.01, verts=32); box(dark, X(x), -.114, Z(y), .05, .01, .010, 0, (0, .7, 0))
+    for x in GROOVES: box(dark, X(x), -.088, Z(260), .014, .02, .38, 0)
     if part == 'frames':
         em = mat('em', 'ffffff', emit=3.2)
-        neon(em, rounded(210.5, 50.5, 561, 137, 8), .02, .010); neon(em, rounded(8.5, 8.5, 189, 181, 10), .02, .010)
+        neon(em, rounded(210.5, 50.5, 561, 181, 8), .02, .010); neon(em, rounded(8.5, 8.5, 189, 223, 10), .02, .010)
         light(-5, -3, 2.6, .5, 4, 60, 'ffffff', target=(-1, 0, 0)); light(5, -3, -2.6, .5, 4, 60, 'ffffff', target=(1, 0, 0))
     if part == 'ring':
-        neon(mat('em', 'ffffff', emit=5), circle(WELLS[2], WELL_Y, 30.5), .05, .023)
+        neon(mat('em', 'ffffff', emit=5), circle(WELLS[2], WELL_Y, 17.5), .05, .019)
     cam = bpy.data.cameras.new('c'); cam.type = 'ORTHO'; cam.ortho_scale = 7.8
     co = bpy.data.objects.new('c', cam); bpy.context.collection.objects.link(co); co.location = (0, -10, 0); co.rotation_euler = (math.pi / 2, 0, 0); s.camera = co
     w = bpy.data.worlds.new('w'); s.world = w; w.use_nodes = True; bg = w.node_tree.nodes['Background']
