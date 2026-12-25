@@ -30,7 +30,12 @@ sp16plugins_add_plugin(Zilla
   src/vocoder_screen.cpp
   src/panel_art.cpp
   src/panel_play.cpp
+  src/art.cpp
   src/presets.cpp)
+
+# The rendered artwork goes in as one block of data.
+set(_art "${CMAKE_CURRENT_SOURCE_DIR}/art/panel.bin")
+set_source_files_properties(src/art.cpp PROPERTIES OBJECT_DEPENDS "${_art}" COMPILE_DEFINITIONS "ZILLA_ART=\"${_art}\"")
 
 if(SP16PLUGINS_UNIT)
   # Leave the full symbol table out of the release: clap_entry is in the dynamic one.
@@ -57,7 +62,8 @@ endif()
 if(UNIX)
   add_executable(zilla-plugin-test tests/plugin_test.cpp)
   target_include_directories(zilla-plugin-test PRIVATE src "${CLAP_INCLUDE_DIR}" "${SP16PLUGINS_INCLUDE_DIR}")
-  target_link_libraries(zilla-plugin-test PRIVATE ${CMAKE_DL_LIBS})
+  find_package(Threads REQUIRED)
+  target_link_libraries(zilla-plugin-test PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
   target_compile_features(zilla-plugin-test PRIVATE cxx_std_17)
   if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(zilla-plugin-test PRIVATE -Wall -Wextra -Wno-unused-parameter)

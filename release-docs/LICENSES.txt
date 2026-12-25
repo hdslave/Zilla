@@ -73,11 +73,14 @@ The plug-in links the GNU C++ library (libstdc++) and libgcc into the .clap. Bot
 the GCC Runtime Library Exception, which lets a program compiled with GCC in the ordinary way (an "Eligible
 Compilation Process") be distributed under terms of its author's choice, with these libraries linked in.
 
-6. Barlow SemiBold lettering
----------------------------
-The panel includes rasterized Barlow glyphs in src/panel_assets.inc.
+6. Barlow SemiBold and Audiowide lettering
+------------------------------------------
+The panel includes rasterized Barlow and Audiowide glyphs in src/panel_assets.inc.
 
 Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
+
+Copyright (c) 2012, Brian J. Bonislawsky DBA Astigmatic (AOETI) (astigma@astigmatic.com),
+with Reserved Font Names "Audiowide"
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

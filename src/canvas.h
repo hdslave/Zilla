@@ -27,20 +27,52 @@ class Canvas
     int height() const { return h_; }
     void setClip(const Rect& r) { clip_ = r.intersect({0, 0, w_, h_}); }
 
+    const Rect& clip() const { return clip_; }
+
     void fill(const Rect& r, uint32_t argb);
-    void outline(const Rect& r, uint32_t argb, int thickness = 2);
-    void line(int x0, int y0, int x1, int y1, uint32_t argb, int thickness = 2);
-    void disc(int cx, int cy, int radius, uint32_t argb);
     void stroke(float x0, float y0, float x1, float y1, uint32_t argb, float weight);
+    // Smooth corners, and a fill that runs from top to bottom. alpha: 0..256.
+    void plate(const Rect& r, float radius, uint32_t top, uint32_t bottom, int alpha = 256);
+    void disc(float x, float y, float radius, uint32_t argb, int alpha = 256);
+    // Light: adds a soft ellipse to what is there, inside the given shape.
+    void shine(const Rect& shape, float shapeRadius, float x, float y, float rx, float ry, uint32_t argb, int strength);
+    // A graph over r, one height a column (canvas rows, r.w + 1 of them), with a glow below it that fades down.
+    void graph(const Rect& r, const float* rows, uint32_t line, uint32_t below, int alpha, float weight = 2.4f);
+    void image(int x, int y, const uint16_t* rgb565, int width, int height, float radius);
+
     // Cap height in pixels. Use the same metrics for fitting, centring and drawing.
-    static int textWidth(const char* s, int height);
-    void text(int x, int y, const char* s, int height, uint32_t argb);
-    void knob(int cx, int cy, int radius, const uint32_t* palette);
+    enum Font : uint8_t { Plain, Title }; // Title has capitals only
+    static int textWidth(const char* s, int height, Font font = Plain);
+    static int smallest(Font font);
+    void text(int x, int y, const char* s, int height, uint32_t argb, Font font = Plain);
+
+    uint32_t* row(int y) { return px_ + y * stride_; }
 
   private:
     uint32_t* px_;
     int w_, h_, stride_;
     Rect clip_;
 };
+
+// How much of the pixel at (x, y) a shape with round corners covers, 0..256.
+unsigned coverage(const Rect& r, float radius, int x, int y);
+
+inline uint32_t blend(uint32_t under, uint32_t over, unsigned a) // a: 0..256
+{
+    const auto part = [&](uint32_t m) { return (((over & m) * a + (under & m) * (256 - a)) >> 8) & m; };
+    return 0xff000000 | part(0xff00ff) | part(0xff00);
+}
+// Adds light to a pixel and stops at full.
+inline uint32_t add(uint32_t a, uint32_t b)
+{
+    constexpr uint32_t high = 0x808080;
+    const uint32_t low = (a & 0x7f7f7f) + (b & 0x7f7f7f), sum = low ^ ((a ^ b) & high);
+    const uint32_t carry = ((a & b) | ((a | b) & ~sum)) & high;
+    return 0xff000000 | sum | ((carry << 1) - (carry >> 7));
+}
+inline uint32_t dim(uint32_t c, unsigned a) // a: 0..256
+{
+    return (((c & 0xff00ff) * a >> 8) & 0xff00ff) | (((c & 0xff00) * a >> 8) & 0xff00);
+}
 
 } // namespace zilla

@@ -156,16 +156,16 @@ bool voiceNoteFromText(const char* t, double* out)
     return true;
 }
 
-const char* const kModeNames[] = {"Classic 16", "Future", "MAM VF-11", "Robo", "Moog 907", "Vocalist"};
+const char* const kModeNames[] = {"Classic 16", "Future", "Intergalactic", "Robo", "Clockwork", "Daft"};
 void modeText(double v, char* out, uint32_t size)
 {
     choiceText(kModeNames, v, out, size);
 }
 bool modeFromText(const char* t, double* out)
 {
-    if (!std::strcmp(t, "Retro") || !std::strcmp(t, "VF11"))
+    if (!std::strcmp(t, "Retro"))
     {
-        *out = t[0] == 'R' ? 0 : 2;
+        *out = 0;
         return true;
     }
     return choiceFromText(kModeNames, t, out);
@@ -181,7 +181,7 @@ bool delayFromText(const char* t, double* out)
     return units::number(t, *out, unit) && (!*unit || !std::strcmp(unit, "ms"));
 }
 
-const char* const kRoboStyleNames[] = {"Boss", "Lexicon"};
+const char* const kRoboStyleNames[] = {"Droid", "Lex"};
 void roboStyleText(double v, char* out, uint32_t size)
 {
     choiceText(kRoboStyleNames, v, out, size);
@@ -284,13 +284,14 @@ const ParamInfo kVocoderParams[kParamCount] = {
     {kDetail, "Detail", 0, 1, 0, kAuto, units::percentText, units::percentFromText},
 };
 
+// The same groups, in the same order, as the panel's pages. Hosts show these while the panel is closed.
 const RemotePage kVocoderPages[] = {
-    {"Vocoder", {kModSrc, kCarSrc, kShift, kSpread, kSharp, kMix, kNone, kNone}},
-    {"Response", {kAttack, kRelease, kHold, kSibilance, kSibFreq, kHissMode, kNone, kNone}},
-    {"Voice", {kWave, kNote, kFine, kCutoff, kResonance, kGlide, kNone, kNone}},
-    {"Output", {kLevel, kDrive, kTone, kGain, kTolerance, kBalance, kNone, kNone}},
-    {"Chord", {kNote2, kNote3, kNote4, kNote5, kFutureVoice, kDetail, kNone, kNone}},
-    {"Engine", {kMode, kGate, kRoboStyle, kWidth, kDelay, kReturn, kDelayVoice, kNone}},
+    {"Voice", {kShift, kSpread, kSharp, kDetail, kTolerance, kGate, kNone, kNone}},
+    {"Speech", {kAttack, kRelease, kSibilance, kSibFreq, kHissMode, kBalance, kNone, kNone}},
+    {"Synth", {kWave, kFine, kCutoff, kResonance, kGlide, kLevel, kNone, kNone}},
+    {"Chord", {kNote, kNote2, kNote3, kNote4, kNote5, kGlide, kNone, kNone}},
+    {"In/Out", {kDrive, kTone, kWidth, kHold, kGain, kMix, kNone, kNone}},
+    {"Engine", {kMode, kRoboStyle, kFutureVoice, kDelayVoice, kDelay, kReturn, kModSrc, kCarSrc}},
 };
 
 const char* const kVocoderFeatures[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_INSTRUMENT,
@@ -693,7 +694,7 @@ void Vocoder::switchEngine()
 
 void Vocoder::upgradeState(uint8_t, double* values)
 {
-    // Version 1 used these two response knobs for the delay in Lexicon.
+    // Version 1 used these two response knobs for the delay in Lex.
     if (values[paramIndex(kMode)] == 3 && values[paramIndex(kRoboStyle)] == 1)
     {
         values[paramIndex(kDelay)] = 4 + 18 * values[paramIndex(kSibFreq)];
@@ -2150,9 +2151,13 @@ void Vocoder::renderSpan(uint32_t from, uint32_t to, const float* inL, const flo
 
 void Vocoder::publishLevels()
 {
+    // Kept up to date while the screen is closed, so it opens on the right note.
+    const uint8_t held = uint8_t(guide_.key());
+    bool changed = held != heldNote_.load(std::memory_order_relaxed);
+    if (changed)
+        heldNote_.store(held, std::memory_order_relaxed);
     if (!screenOpen_.load(std::memory_order_relaxed))
         return;
-    bool changed = false;
     // Dispatch once for all sixteen meter taps. Preserve the exact
     // multiplication order before the square root and byte conversion.
     auto publish = [&](auto levelAt) {

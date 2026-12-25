@@ -10,6 +10,8 @@
 
 #include "canvas.h"
 #include "dsp.h"
+#include "panel_art.h"
+#include "params.h"
 #include "plugin_base.h"
 #include "vocalist.h"
 
@@ -17,57 +19,10 @@
 #include <sixteen/screen-v1.h>
 
 #include <atomic>
+#include <vector>
 
 namespace zilla
 {
-
-// Stable parameter IDs. The remote-control pages separately define their encoder order.
-enum VocoderParam : clap_id
-{
-    kModSrc = 1,
-    kCarSrc,
-    kShift,
-    kSpread,
-    kSharp,
-    kMix,
-    kAttack,
-    kRelease,
-    kHold,
-    kSibilance,
-    kSibFreq,
-    kWave,
-    kNote,
-    kFine,
-    kCutoff,
-    kResonance,
-    kGlide,
-    kLevel,
-    kDrive,
-    kTone,
-    kGain,
-    kTolerance,
-    kHissMode,
-    kBalance,
-    kNote2,
-    kNote3,
-    kNote4,
-    kNote5,
-    kGate,
-    kMode,
-    kRoboStyle,
-    kWidth,
-    kDelay,
-    kReturn,
-    kDelayVoice,
-    kFutureVoice,
-    kDetail
-};
-constexpr int kVocalistMode = 5;
-constexpr uint32_t kParamCount = kDetail;
-inline uint32_t paramIndex(VocoderParam id)
-{
-    return id - 1;
-}
 
 // A bundled preset (SPEC 8, Presets): a load key the host passes back, a name it shows, and one value per parameter.
 struct VocoderPreset
@@ -102,33 +57,63 @@ class VocoderScreen
     const RemotePage& bank() const;
     bool isOpen() const { return width_ > 0; }
 
+    // The six pages. Each binds the six encoders and picks the picture above the dials.
+    enum Section : uint8_t { Play, Voice, Speech, Synth, Chord, InOut, SectionCount };
+
   private:
-    enum Page : uint8_t { Knobs, Pads, Routing };
-    enum Drag : uint8_t { Idle, Button, Dial, PadA, PadB, Slider, Piano };
+    enum Drag : uint8_t { Idle, Button, Dial, Choice, Piano, Face, Echo, Formants, AttackGrip, ReleaseGrip, Consonants, Filter };
     struct View
     {
         double v[kParamCount];
-        uint8_t level[16];
-        Page page;
-        Drag drag;
-        int8_t slot, base, picker, bank;
+        uint8_t mouth[16], band[16]; // the levels, in the steps the mouth and the filter bank show
+        Section section;
+        bool live, lineup, quiet, awake;
+        uint8_t held;
+        uint8_t gaze[2];   // where the eyes look, in steps of about a third of a pixel
+        uint8_t moving[2]; // the controls the plate explains, or 0
+        int8_t slot, base;
     };
     void endDrag();
-    int bankId() const;
-    const RemotePage& bankForId(int id) const;
     void reconcile();
+    void draw(Canvas& c, const View& now) const;        // everything, inside the canvas's clip
+    void drawStage(Canvas& c, const View& now) const;
+    static const char* words(const View& now);
+    void drawLineup(Canvas& c, const View& now) const;
+    bool pressed(int x, int y, const double* values);   // a finger lands on something that acts at once
+    void grab(int x, int y, const double* values);      // ... or on something it can move
+    void drag(int x, int y, PluginBase::Gesture gesture);
+    struct Point
+    {
+        float x, y;
+    };
+    Point gripOf(Drag drag, const double* values) const; // where a picture's grip sits
+    void setVoice(int voice);
+    // Chords move with their root while they still match one of the four chord buttons.
+    int chordShape(const double* values) const;
+    void setChord(int shape, double root, PluginBase::Gesture gesture);
+    void setRoot(double root, PluginBase::Gesture gesture);
+    void showKey(int key); // pages the keyboard to a note outside its two octaves
 
     Vocoder& v_;
     int width_ = 0, height_ = 0;
+    std::vector<uint32_t> panel_; // the 780 x 285 panel, when the host wants another size
+    panel::Skin skin_;
     View shown_{};
     bool valid_ = false;
     // Navigation and drag state never enter a patch.
-    Page page_ = Knobs;
-    int8_t slot_ = -1, base_ = 36, picker_ = -1, bank_ = 0;
-    int8_t retroChoice_ = 2, external_ = 3;
+    Section section_ = Play;
+    bool lineup_ = false;
+    int8_t slot_ = 0, base_ = 36;
+    int silence_ = 0;
     Drag drag_ = Idle;
-    VocoderParam xParam_ = kShift, yParam_ = kSharp;
+    int8_t dragShape_ = 0;
+    bool travelled_ = false;
+    clap_id xParam_ = 0, yParam_ = 0; // what the finger moves; 0 for nothing
+    clap_id moving_[2] = {};          // what moved last, and for how many more frames the plate explains it
+    int movingFor_ = 0;
     double startValue_ = 0;
+    bool caught_ = false;             // the finger landed on the grip, this far from its middle
+    Point catch_{};
     int startY_ = 0, startBank_ = -1, activeBank_ = -1;
 };
 
@@ -151,6 +136,8 @@ class Vocoder final : public PluginBase
     {
         return levels_[band < kBands ? band : 0].load(std::memory_order_relaxed);
     }
+    // The newest note a pad or MIDI holds, or 0. The panel shows it on the keyboard.
+    uint8_t heldNote() const { return heldNote_.load(std::memory_order_relaxed); }
     void screenOpened();
     void screenClosed();
 
@@ -252,7 +239,7 @@ class Vocoder final : public PluginBase
     float sm2Coef_ = 0.02f;     // a second smoothing pole (fixed 1 ms): more ripple trim, negligible cost
     int hissMode_ = 1;          // 0 Buzz, 1 Hiss+Buzz, 2 Hiss (the Moog front-panel HISS/BUZZ mode)
     // Saved Mode values. Classic 16 remains available to existing sessions and presets.
-    int engineMode_ = 2; // 0 Classic, 1 Future, 2 MAM, 3 Robo, 4 Moog 907, 5 Vocalist
+    int engineMode_ = 2; // 0 Classic, 1 Future, 2 Intergalactic, 3 Robo, 4 Clockwork, 5 Daft
     // Hiss/Buzz discriminator and pink-noise generator (Bode 7702): the analyzer's upper bands against all
     // sixteen decide voiced "buzz" (external carrier) vs unvoiced "hiss" (pink noise), which replaces the
     // carrier input of the synthesis VCAs in Hiss+Buzz mode.
@@ -446,6 +433,7 @@ class Vocoder final : public PluginBase
     uint32_t inputSource_ = SIXTEEN_INPUT_NONE;
     Ramp padGate_;
     float bends_[kVoices]{};
+    std::atomic<uint8_t> heldNote_{0};
     void updatePlayedNotes(bool first);
 };
 

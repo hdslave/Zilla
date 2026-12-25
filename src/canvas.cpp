@@ -2,8 +2,7 @@
 #include "canvas.h"
 
 #include <algorithm>
-#include <array>
-#include <cstdlib>
+#include <cmath>
 
 #if defined(__ARM_NEON) && !defined(__aarch64__)
 #include <arm_neon.h>
@@ -70,51 +69,7 @@ void Canvas::fill(const Rect& r, uint32_t c)
 #endif
 }
 
-void Canvas::outline(const Rect& r, uint32_t c, int t)
-{
-    fill({r.x, r.y, r.w, t}, c);
-    fill({r.x, r.y + r.h - t, r.w, t}, c);
-    fill({r.x, r.y, t, r.h}, c);
-    fill({r.x + r.w - t, r.y, t, r.h}, c);
-}
-
-void Canvas::line(int x0, int y0, int x1, int y1, uint32_t c, int t)
-{
-    // Bresenham's line, drawn with a square brush of t x t pixels.
-    const int dx = std::abs(x1 - x0), dy = -std::abs(y1 - y0);
-    const int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
-    int err = dx + dy;
-    for (;;)
-    {
-        fill({x0 - t / 2, y0 - t / 2, t, t}, c);
-        if (x0 == x1 && y0 == y1)
-            return;
-        const int e2 = 2 * err;
-        if (e2 >= dy)
-        {
-            err += dy;
-            x0 += sx;
-        }
-        if (e2 <= dx)
-        {
-            err += dx;
-            y0 += sy;
-        }
-    }
-}
-
-void Canvas::disc(int cx, int cy, int r, uint32_t c)
-{
-    for (int y = -r; y <= r; ++y)
-    {
-        int half = 0;
-        while ((half + 1) * (half + 1) + y * y <= r * r)
-            ++half;
-        fill({cx - half, cy + y, 2 * half + 1, 1}, c);
-    }
-}
-
-// A fractional stroke for the panel lettering and small pictograms. Work
+// A fractional stroke for the small pictograms. Work
 // within the clip and use squared distance for one pixel of edge coverage.
 void Canvas::stroke(float x0, float y0, float x1, float y1, uint32_t ink, float weight)
 {
@@ -182,74 +137,190 @@ namespace
 {
 #include "panel_assets.inc"
 
-const Glyph& glyph(char ch, int h)
+const Lettering& lettering(Canvas::Font font) { return font == Canvas::Title ? audiowide : barlow; }
+
+const Glyph& glyph(const Lettering& l, char ch, int h)
 {
-    if (ch >= 'a' && ch <= 'z')
-        return lettering[h - 7]['Z' - ' ' + 1 + ch - 'a'];
-    return lettering[h - 7][(ch >= ' ' && ch <= 'Z' ? ch : '?') - ' '];
+    if (ch < ' ' || ch > l.last)
+        ch = '?';
+    return l.glyphs[(h - l.low) * (l.last - ' ' + 1) + ch - ' '];
 }
 
-int tracking(int h, char next) { return h <= 9 || (h <= 13 && next >= 'a' && next <= 'z') ? 1 : 2; }
+int tracking(Canvas::Font font, int h, char next)
+{
+    return font == Canvas::Title || h <= 9 || (h <= 13 && next >= 'a' && next <= 'z') ? 1 : 2;
+}
+
+// Paints a row of a shape with round corners: part(from, to) for the span that is whole, and soft(x) for each pixel of
+// a corner.
+template <class Part, class Soft> void roundedRow(const Rect& r, const Rect& a, float radius, int y, Part part, Soft soft)
+{
+    const int cut = y < r.y + radius || y >= r.y + r.h - radius ? int(std::ceil(radius)) : 0;
+    const int from = std::clamp(r.x + cut, a.x, a.x + a.w), to = std::clamp(r.x + r.w - cut, from, a.x + a.w);
+    for (int x = a.x; x < from; ++x)
+        soft(x);
+    part(from, to);
+    for (int x = to; x < a.x + a.w; ++x)
+        soft(x);
+}
+
+bool corner(const Rect& r, float radius, int x, int y)
+{
+    return (x < r.x + radius || x >= r.x + r.w - radius) && (y < r.y + radius || y >= r.y + r.h - radius);
+}
 } // namespace
 
-int Canvas::textWidth(const char* s, int height)
+unsigned coverage(const Rect& r, float radius, int x, int y)
 {
-    const int h = std::clamp(height, 7, 16);
+    const float dx = std::max({r.x + radius - x - .5f, x + .5f - (r.x + r.w - radius), 0.f});
+    const float dy = std::max({r.y + radius - y - .5f, y + .5f - (r.y + r.h - radius), 0.f});
+    if (dx <= 0 || dy <= 0)
+        return 256;
+    return unsigned(256 * std::clamp(radius + .5f - std::sqrt(dx * dx + dy * dy), 0.f, 1.f));
+}
+
+void Canvas::plate(const Rect& r, float radius, uint32_t top, uint32_t bottom, int alpha)
+{
+    const Rect a = r.intersect(clip_);
+    for (int y = a.y; y < a.y + a.h; ++y)
+    {
+        const uint32_t ink = blend(top, bottom, 256 * (y - r.y) / std::max(1, r.h - 1));
+        auto* out = row(y);
+        roundedRow(
+            r, a, radius, y,
+            [&](int from, int to) {
+                if (alpha >= 256)
+                    return fill({from, y, to - from, 1}, ink);
+                for (int x = from; x < to; ++x)
+                    out[x] = blend(out[x], ink, alpha);
+            },
+            [&](int x) { out[x] = blend(out[x], ink, coverage(r, radius, x, y) * alpha >> 8); });
+    }
+}
+
+void Canvas::disc(float x, float y, float radius, uint32_t ink, int alpha)
+{
+    const int x0 = int(std::floor(x - radius)), y0 = int(std::floor(y - radius)), d = int(std::ceil(2 * radius)) + 1;
+    const Rect a = Rect{x0, y0, d, d}.intersect(clip_);
+    for (int j = a.y; j < a.y + a.h; ++j)
+    {
+        auto* out = row(j);
+        for (int i = a.x; i < a.x + a.w; ++i)
+        {
+            const float dx = i + .5f - x, dy = j + .5f - y;
+            const float in = radius + .5f - std::sqrt(dx * dx + dy * dy);
+            if (in > 0)
+                out[i] = blend(out[i], ink, unsigned(alpha * std::min(in, 1.f)));
+        }
+    }
+}
+
+void Canvas::shine(const Rect& shape, float shapeRadius, float x, float y, float rx, float ry, uint32_t ink, int strength)
+{
+    const Rect reach{int(x - rx), int(y - ry), int(2 * rx) + 2, int(2 * ry) + 2};
+    const Rect a = reach.intersect(shape).intersect(clip_);
+    const float ix = 1 / rx, iy = 1 / ry;
+    for (int j = a.y; j < a.y + a.h; ++j)
+    {
+        auto* out = row(j);
+        const float v = (j + .5f - y) * iy;
+        for (int i = a.x; i < a.x + a.w; ++i)
+        {
+            const float u = (i + .5f - x) * ix, in = 1 - u * u - v * v;
+            if (in <= 0)
+                continue;
+            unsigned amount = unsigned(strength * in * in);
+            if (corner(shape, shapeRadius, i, j))
+                amount = amount * coverage(shape, shapeRadius, i, j) >> 8;
+            out[i] = add(out[i], dim(ink, amount));
+        }
+    }
+}
+
+void Canvas::graph(const Rect& r, const float* rows, uint32_t line, uint32_t below, int alpha, float weight)
+{
+    const Rect a = r.intersect(clip_);
+    const int foot = r.y + r.h;
+    for (int x = a.x; x < a.x + a.w; ++x)
+    {
+        const float y0 = rows[x - r.x], y1 = rows[x - r.x + 1], mid = .5f * (y0 + y1), slope = y1 - y0;
+        // The line's height in this column grows with its slope, so it looks equally thick everywhere.
+        const float half = .5f * weight * std::sqrt(1 + slope * slope);
+        const int from = std::max(a.y, int(mid - half - 1)), last = a.y + a.h;
+        const int edge = std::min(last, int(mid + half + 2)); // the line ends above this row
+        const float fade = alpha / std::max(1.f, foot - mid);
+        for (int y = from; y < edge; ++y)
+        {
+            auto& px = row(y)[x];
+            const float d = y + .5f - mid, in = half + .5f - std::fabs(d);
+            if (d > 0 && alpha)
+                px = blend(px, below, unsigned(std::max(0.f, (foot - y) * fade)));
+            if (in > 0)
+                px = blend(px, line, unsigned(256 * std::min(in, 1.f)));
+        }
+        if (alpha)
+            for (int y = std::max(from, edge); y < last; ++y)
+            {
+                auto& px = row(y)[x];
+                px = blend(px, below, unsigned(std::max(0.f, (foot - y) * fade)));
+            }
+    }
+}
+
+void Canvas::image(int x, int y, const uint16_t* pixels, int width, int height, float radius)
+{
+    const Rect whole{x, y, width, height}, a = whole.intersect(clip_);
+    for (int j = a.y; j < a.y + a.h; ++j)
+    {
+        const auto* in = pixels + (j - y) * width - x;
+        auto* out = row(j);
+        const auto wide = [in](int i) {
+            const uint32_t p = in[i];
+            return 0xff000000 | (p & 0xf800) << 8 | (p & 0xe000) << 3 | (p & 0x7e0) << 5 | (p & 0x600) >> 1 | (p & 31) << 3 |
+                   (p & 28) >> 2;
+        };
+        roundedRow(
+            whole, a, radius, j,
+            [&](int from, int to) {
+                for (int i = from; i < to; ++i)
+                    out[i] = wide(i);
+            },
+            [&](int i) { out[i] = blend(out[i], wide(i), coverage(whole, radius, i, j)); });
+    }
+}
+
+int Canvas::smallest(Font font) { return lettering(font).low; }
+
+int Canvas::textWidth(const char* s, int height, Font font)
+{
+    const auto& l = lettering(font);
+    const int h = std::clamp(height, l.low, l.high);
     int width = 0;
     for (; *s; ++s)
-        width += glyph(*s, h).width + (s[1] ? tracking(h, s[1]) : 0);
+        width += glyph(l, *s, h).width + (s[1] ? tracking(font, h, s[1]) : 0);
     return width;
 }
 
-void Canvas::text(int x, int y, const char* s, int height, uint32_t ink)
+void Canvas::text(int x, int y, const char* s, int height, uint32_t ink, Font font)
 {
-    const int h = std::clamp(height, 7, 16);
+    const auto& l = lettering(font);
+    const int h = std::clamp(height, l.low, l.high);
     for (; *s; ++s)
     {
-        const Glyph& g = glyph(*s, h);
+        const Glyph& g = glyph(l, *s, h);
         const auto r = Rect{x, y, g.width, g.rows}.intersect(clip_);
         for (int j = r.y; j < r.y + r.h; ++j)
         {
             int k = (j - y) * g.width + r.x - x;
-            auto* row = px_ + j * stride_;
+            auto* out = row(j);
             for (int i = r.x; i < r.x + r.w; ++i, ++k)
             {
-                const unsigned a = (coverage[g.offset + k / 2] >> (4 * (k & 1))) & 15;
-                if (a == 0)
-                    continue;
-                if (a == 15)
-                {
-                    row[i] = ink;
-                    continue;
-                }
-                const unsigned t = a * 17;
-                auto channel = [&](unsigned mask) {
-                    return (((ink & mask) * t + (row[i] & mask) * (256 - t)) >> 8) & mask;
-                };
-                row[i] = 0xff000000 | channel(0xff00ff) | channel(0xff00);
+                const unsigned a = (l.ink[g.offset + k / 2] >> (4 * (k & 1))) & 15;
+                if (a)
+                    out[i] = a == 15 ? ink : blend(out[i], ink, a * 17);
             }
         }
-        x += g.width + tracking(h, s[1]);
-    }
-}
-
-void Canvas::knob(int cx, int cy, int radius, const uint32_t* palette)
-{
-    static_assert(sizeof knobMask == 61 * 61);
-    const int d = 2 * radius + 1;
-    const auto r = Rect{cx - radius, cy - radius, d, d}.intersect(clip_);
-    if (r.empty())
-        return;
-    const int scale = (61 << 16) / d;
-    for (int y = r.y; y < r.y + r.h; ++y)
-    {
-        const int v = ((y - cy + radius) * scale + scale / 2) >> 16;
-        const auto* mask = knobMask + 61 * v;
-        auto* row = px_ + y * stride_;
-        int u = (r.x - cx + radius) * scale + scale / 2;
-        for (int x = r.x; x < r.x + r.w; ++x, u += scale)
-            if (const int tone = mask[u >> 16])
-                row[x] = palette[tone];
+        x += g.width + tracking(font, h, s[1]);
     }
 }
 

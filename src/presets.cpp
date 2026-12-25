@@ -18,13 +18,13 @@ namespace zilla
 // Delay voice (0 Planet, 1 Circuit), Future voice (0 Crystal, 1 Glass), Detail. Omitted values are zero.
 // Keys are stored by hosts: keep them once released, even if you rename a preset.
 const VocoderPreset kVocoderPresets[] = {
-    {"vf11-11", "VF11 Eleven",
+    {"vf11-11", "Eleven Bands",
      {0, 0, 0, 0.5, 0.5, 1, 0.46, 0.23, 0, 0.25, 0.52, 0, 45, 0, 0.86, 0.18, 0.05, -9, 0, 0.5, 0, 0.12, 1, 0, 0, 0, 0, 0, 0.18, 2, 0, 0, 6.8, 0.89}},
     {"clockwork", "Clockwork",
      {0, 0, 0, 0.5, 0.5, 1, 0.46, 0.23, 0, 0.25, 0.52, 0, 45, 0, 0.86, 0.18, 0.05, -9, 0, 0.5, 0, 0.12, 1, 0, 0, 0, 0, 0, 0.18, 4, 0, 0, 6.8, 0.89}},
     {"future-16", "Future 16",
      {0, 0, 0, 0.5, 0.5, 1, 0.38, 0.36, 0, 0.33, 0.52, 0, 43, 0, 0.95, 0.09, 0.05, -9, 0, 0.5, -2, 0, 1, 0, 0, 0, 0, 0, 0.18, 1, 0, 0.68, 6.8, 0.89}},
-    {"boss-robot", "Boss Robot",
+    {"boss-robot", "Fixed Robot",
      {0, 0, 0, 0.5, 0.5, 1, 0.46, 0.23, 0, 0.25, 0.52, 0, 45, 0, 0.86, 0.18, 0.02, -9, 0, 0.5, 3, 0, 1, 0, 0, 0, 0, 0, 0.18, 3, 0, 0, 6.8, 0.89}},
     {"planet-rock", "Planet Rock",
      {0, 0, 0, 0.5, 0.5, 1, 0.46, 0.4, 0, 0.25, 0.52, 0, 45, 0, 0.86, 0.18, 0.02, -9, 0.05, 0.5, 1.5, 0, 1, 0, 0, 0, 0, 0, 0.18, 3, 1, 0, 6.8, 0.89}},

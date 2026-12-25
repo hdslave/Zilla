@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Exercise the CLAP module: parameters, routing, block size, state, presets, screen, sleep and demo renders.
+#include "control_state.h"
+#include "panel_art.h"
 #include "wav.h"
 
 #include <clap/clap.h>
@@ -8,6 +10,7 @@
 #include <sixteen/screen-v1.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <complex>
@@ -17,17 +20,18 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <functional>
+#include <future>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace
 {
-void check(bool ok, const char* what)
+void check(bool ok, const char* what, int line = __builtin_LINE())
 {
     if (! ok)
     {
-        std::fprintf(stderr, "FAIL: %s\n", what);
+        std::fprintf(stderr, "FAIL: %s (line %d)\n", what, line);
         std::exit(1);
     }
 }
@@ -586,9 +590,8 @@ std::vector<float> makeTalk(size_t frames)
 }
 
 // A synthetic chant modulator for the "Intergalactic" demo: the same formant voice as makeTalk, but the
-// syllable envelopes and vowel targets follow the phrase "intergalactic, planetary" and then the reversed
-// line "planetary, intergalactic" (the Beastie Boys call-and-response), with the hard consonant attacks
-// (t / p / k bursts) and the long sibilant runs the words need. Deterministic, like makeTalk.
+// syllable envelopes and vowel targets follow an eighteen-syllable phrase, with the hard consonant attacks
+// (t / p / k bursts) and the long sibilant runs its words need. Deterministic, like makeTalk.
 std::vector<float> makeChant(size_t frames)
 {
     std::vector<float> out(frames, 0.0f);
@@ -805,12 +808,26 @@ void testMeta()
           "main output stereo");
     check(in.pages->count(in.p) == 6, "six encoder pages");
     clap_remote_controls_page_t page{};
-    check(in.pages->get(in.p, 0, &page) && page.param_ids[0] == 1 && page.param_ids[5] == 6, "Vocoder page");
-    check(in.pages->get(in.p, 1, &page) && page.param_ids[0] == 7 && page.param_ids[5] == 23, "Response page");
-    check(in.pages->get(in.p, 3, &page) && page.param_ids[0] == 18 && page.param_ids[4] == 22 && page.param_ids[5] == 24, "Output page");
-    check(in.pages->get(in.p, 4, &page) && page.param_ids[0] == 25 && page.param_ids[3] == 28 && page.param_ids[4] == 36 && page.param_ids[5] == 37, "Chord page");
-    check(in.pages->get(in.p, 5, &page) && page.param_ids[0] == 30 && page.param_ids[1] == 29 && page.param_ids[2] == 31 && page.param_ids[3] == 32 && page.param_ids[4] == 33 && page.param_ids[5] == 34, "Engine page");
-    check(page.param_ids[6] == 35, "Delay voice occupies the spare Engine slot");
+    const struct { const char* name; clap_id ids[8]; } pages[] = {
+        {"Voice", {3, 4, 5, 37, 22, 29, CLAP_INVALID_ID, CLAP_INVALID_ID}},
+        {"Speech", {7, 8, 10, 11, 23, 24, CLAP_INVALID_ID, CLAP_INVALID_ID}},
+        {"Synth", {12, 14, 15, 16, 17, 18, CLAP_INVALID_ID, CLAP_INVALID_ID}},
+        {"Chord", {13, 25, 26, 27, 28, 17, CLAP_INVALID_ID, CLAP_INVALID_ID}},
+        {"In/Out", {19, 20, 32, 9, 21, 6, CLAP_INVALID_ID, CLAP_INVALID_ID}},
+        {"Engine", {30, 31, 36, 35, 33, 34, 1, 2}}};
+    for (uint32_t i = 0; i < 6; ++i)
+        check(in.pages->get(in.p, i, &page) && !std::strcmp(page.page_name, pages[i].name) &&
+              std::equal(page.param_ids, page.param_ids + 8, pages[i].ids), "encoder pages follow the panel's tabs");
+
+    // The voices' names in the value texts.
+    const struct { clap_id id; double v; const char* name; } voices[] = {
+        {30, 0, "Classic 16"}, {30, 1, "Future"}, {30, 2, "Intergalactic"}, {30, 3, "Robo"}, {30, 4, "Clockwork"},
+        {30, 5, "Daft"}, {31, 0, "Droid"}, {31, 1, "Lex"}};
+    for (const auto& c : voices)
+    {
+        char text[64] = "";
+        check(in.params->value_to_text(in.p, c.id, c.v, text, sizeof text) && !std::strcmp(text, c.name), c.name);
+    }
 
     // Text round trips on the choice, note and time parameters.
     struct Case
@@ -852,7 +869,7 @@ void testMeta()
     v1[1] = 32;
     old.loadState(v1);
     check(std::fabs(old.value(33) - 7.06) < 1e-6 && std::fabs(old.value(34) - 0.854) < 1e-6,
-          "v1 Lexicon imports the original delay and feedback");
+          "v1 Lex imports the original delay and feedback");
     check(delay.preset("short-circuit") && delay.value(30) == 3 && delay.value(31) == 1 &&
           delay.value(33) == 7.06 && delay.value(34) == 0.854 && delay.value(35) == 1,
           "Short Circuit restores the 0.2.0 voice, timing and return");
@@ -902,6 +919,32 @@ void testMeta()
                             "clockwork", "modular-choir", "orbital", "night-express", "unit-one"})
         check(in.preset(key), key);
     check(! in.preset("no-such-preset"), "unknown preset refused");
+
+    // The names a player sees may change. Projects find a preset by its key, so the keys stay.
+    std::vector<std::pair<std::string, std::string>> listed;
+    const auto* found = static_cast<const clap_preset_discovery_factory_t*>(gEntry->get_factory(CLAP_PRESET_DISCOVERY_FACTORY_ID));
+    clap_preset_discovery_indexer_t indexer{CLAP_VERSION_INIT, "test", "test", "", "1", nullptr,
+        [](const clap_preset_discovery_indexer_t*, const clap_preset_discovery_filetype_t*) { return true; },
+        [](const clap_preset_discovery_indexer_t*, const clap_preset_discovery_location_t*) { return true; },
+        [](const clap_preset_discovery_indexer_t*, const clap_preset_discovery_soundpack_t*) { return true; },
+        [](const clap_preset_discovery_indexer_t*, const char*) -> const void* { return nullptr; }};
+    clap_preset_discovery_metadata_receiver_t receiver{};
+    receiver.receiver_data = &listed;
+    receiver.begin_preset = [](const clap_preset_discovery_metadata_receiver_t* r, const char* name, const char* key) {
+        static_cast<decltype(listed)*>(r->receiver_data)->emplace_back(key, name);
+        return true;
+    };
+    receiver.add_plugin_id = [](const clap_preset_discovery_metadata_receiver_t*, const clap_universal_plugin_id_t*) {};
+    receiver.set_flags = [](const clap_preset_discovery_metadata_receiver_t*, uint32_t) {};
+    const auto* provider = found->create(found, &indexer, found->get_descriptor(found, 0)->id);
+    check(provider && provider->init(provider) &&
+          provider->get_metadata(provider, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr, &receiver), "presets are listed");
+    provider->destroy(provider);
+    const auto named = [&](const char* key, const char* name) {
+        return std::count(listed.begin(), listed.end(), std::pair<std::string, std::string>(key, name)) == 1;
+    };
+    check(listed.size() == 26 && named("vf11-11", "Eleven Bands") && named("boss-robot", "Fixed Robot"),
+          "the renamed presets keep their keys");
     check(in.preset("classic-16") && std::fabs(in.value(3) - 0.0) < 1e-9, "preset resets Shift");
 }
 
@@ -1031,9 +1074,9 @@ void testRouting()
           "both modulator and external carrier are needed for voiced output");
 }
 
-void testVocalist()
+void testDaft()
 {
-    std::printf("-- Vocalist, live pads and fixed insert\n");
+    std::printf("-- Daft, live pads and fixed insert\n");
     const auto route = [](Instance& v, uint32_t source) {
         const auto* ext = static_cast<const sixteen_plugin_audio_input_t*>(v.p->get_extension(v.p, SIXTEEN_EXT_AUDIO_INPUT));
         check(ext && ext->struct_size >= sizeof(*ext) && ext->version == SIXTEEN_AUDIO_INPUT_VERSION && ext->set_source,
@@ -1063,7 +1106,7 @@ void testVocalist()
         const auto bytes = fx.saveState();
         fx.set(30, 1);
         fx.loadState(bytes);
-        check(fx.saveState() == bytes, "Vocalist state round trip");
+        check(fx.saveState() == bytes, "Daft state round trip");
         fx.activate(rate);
         Spec s;
         s.frames = size_t(rate * 0.34);
@@ -1234,9 +1277,10 @@ void testVocalist()
               "pads provide pitch, first knobs give fine tune and glide");
         for (int selection : {1, 2, 0})
         {
-            int x = 500 + 110 * selection;
-            check(live.screen->touch(live.p, SIXTEEN_TOUCH_DOWN, x, 77) &&
-                  live.screen->touch(live.p, SIXTEEN_TOUCH_UP, x, 77), "select live input");
+            const int x = 454 + 89 * selection; // L+R, L, R on the IN/OUT page
+            check(live.screen->touch(live.p, SIXTEEN_TOUCH_DOWN, 630, 24) && live.screen->touch(live.p, SIXTEEN_TOUCH_UP, 630, 24) &&
+                  live.screen->touch(live.p, SIXTEEN_TOUCH_DOWN, x, 74) && live.screen->touch(live.p, SIXTEEN_TOUCH_UP, x, 74),
+                  "select live input");
             check(live.value(1) == selection && live.value(13) == 57, "input selection leaves saved pitch alone");
             check(screenDirtyOk(live, surface, false, 1, n, rects) && n == 1, "repaint live selector");
         }
@@ -1690,7 +1734,7 @@ void testFutureMode()
         check(maxDiff(r, open) > 1e-3, "Retro and Future sound different");
     }
 
-    // VF-11 has its own eleven analysis and synthesis channels.
+    // Intergalactic has its own eleven analysis and synthesis channels.
     {
         auto runMode = [&](int mode, double freq, double amp) {
             Instance in;
@@ -1715,13 +1759,13 @@ void testFutureMode()
         };
         const Run vfVoiced = runMode(2, 220.0, 0.3);
         const Run futVoiced = runMode(1, 220.0, 0.3);
-        std::printf("   vf11: voiced RMS %.4f (Future %.4f)\n", rmsOf(vfVoiced, 11025, 44100),
+        std::printf("   intergalactic: voiced RMS %.4f (Future %.4f)\n", rmsOf(vfVoiced, 11025, 44100),
                     rmsOf(futVoiced, 11025, 44100));
-        check(rmsOf(vfVoiced, 11025, 44100) > 0.005, "VF11 mode sounds on a voiced modulator");
-        check(maxDiff(vfVoiced, futVoiced) > 1e-3, "VF11 sounds different from Future");
+        check(rmsOf(vfVoiced, 11025, 44100) > 0.005, "Intergalactic mode sounds on a voiced modulator");
+        check(maxDiff(vfVoiced, futVoiced) > 1e-3, "Intergalactic sounds different from Future");
         // Measure incoherent energy over the entire interval. A single
         // off-harmonic FFT bin is not a measure of broadband noise.
-        // VUD: an 8 kHz (unvoiced) modulator must produce broadband noise energy in VF11 -
+        // VUD: an 8 kHz (unvoiced) modulator must produce broadband noise energy in Intergalactic -
         // measured as total RMS minus the coherent 8 kHz tone energy, must exceed Future's.
         const Run vf8k = runMode(2, 8000.0, 0.3);
         const Run fut8k = runMode(1, 8000.0, 0.3);
@@ -1731,9 +1775,9 @@ void testFutureMode()
             return level * level - 2.0 * tone; // goertzel returns squared amplitude / 4
         };
         const double vfNoise = noiseFloor(vf8k), futNoise = noiseFloor(fut8k);
-        std::printf("   vf11 vud: noise power %.3e (Future %.3e)\n", vfNoise, futNoise);
-        check(vfNoise > 4.0 * futNoise, "VF11 VUD adds noise on unvoiced modulators");
-        // Block-split invariance in VF11 mode (the discriminator must be sample-aligned):
+        std::printf("   intergalactic vud: noise power %.3e (Future %.3e)\n", vfNoise, futNoise);
+        check(vfNoise > 4.0 * futNoise, "Intergalactic VUD adds noise on unvoiced modulators");
+        // Block-split invariance in Intergalactic mode (the discriminator must be sample-aligned):
         // 1-frame and 64-frame renders of the same patch must be bit-identical.
         {
             auto renderBlocks = [&](std::vector<uint32_t> blocks) {
@@ -1764,12 +1808,12 @@ void testFutureMode()
             const Run a = renderBlocks({});
             const Run b = renderBlocks({1});
             const Run c = renderBlocks({13, 64, 7, 41, 1, 29, 64, 3});
-            check(maxDiff(a, b) == 0.0, "VF11 1-frame blocks bit-identical");
-            check(maxDiff(a, c) == 0.0, "VF11 random blocks bit-identical");
+            check(maxDiff(a, b) == 0.0, "Intergalactic 1-frame blocks bit-identical");
+            check(maxDiff(a, c) == 0.0, "Intergalactic random blocks bit-identical");
         }
     }
 
-    // Robo mode (rev 24): pitch/formant engine, Boss and Lexicon styles.
+    // Robo mode (rev 24): pitch/formant engine, Droid and Lex styles.
     {
         auto renderRobo = [&](int style, double note, const std::function<float(uint64_t, int, int)>& sig) {
             Instance in;
@@ -1794,10 +1838,10 @@ void testFutureMode()
                 return static_cast<float>(0.3 * std::sin(6.283185307179586 * freq * t));
             };
         };
-        // Boss style: the output pitch is fixed by Note, whatever the input sings.
-        const Run bossA = renderRobo(0, 45.0, toneSig(220.0));
-        const Run bossB = renderRobo(0, 45.0, toneSig(330.0));
-        // Boss style: the output pitch is fixed by Note, whatever the input sings. The formant bank
+        // Droid style: the output pitch is fixed by Note, whatever the input sings.
+        const Run droidA = renderRobo(0, 45.0, toneSig(220.0));
+        const Run droidB = renderRobo(0, 45.0, toneSig(330.0));
+        // Droid style: the output pitch is fixed by Note, whatever the input sings. The formant bank
         // rejects the 110 Hz fundamental itself (it rings at its resonances), so pitch is judged by
         // periodicity: normalised autocorrelation at the robot period (401 samples = 110 Hz at
         // 44.1 kHz) must beat the input periods (200 samples = 220 Hz) for both inputs.
@@ -1810,22 +1854,22 @@ void testFutureMode()
             }
             return den > 0.0 ? num / den : 0.0;
         };
-        const double ac110a = autocorrAt(bossA, 22050, 22050, 401);
-        const double ac220a = autocorrAt(bossA, 22050, 22050, 200);
-        const double ac110b = autocorrAt(bossB, 22050, 22050, 401);
-        std::printf("   robo boss: autocorr@110Hz %.3f, @220Hz %.3f, bossB@110Hz %.3f\n", ac110a, ac220a, ac110b);
-        check(ac110a > ac220a && ac110a > 0.25, "Robo Boss pitch is fixed by Note, independent of the input pitch");
-        check(ac110b > 0.25, "Robo Boss keeps the fixed pitch for a 330 Hz input too");
-        check(rmsOf(bossA, 11025, 44100) > 0.003, "Robo Boss sounds on a voiced modulator");
-        check(maxDiff(bossA, bossB) > 1e-4, "Robo Boss formant follows the input words");
-        // Lexicon style: the tight comb passes the dry voice plus a metallic ring; different sound.
+        const double ac110a = autocorrAt(droidA, 22050, 22050, 401);
+        const double ac220a = autocorrAt(droidA, 22050, 22050, 200);
+        const double ac110b = autocorrAt(droidB, 22050, 22050, 401);
+        std::printf("   robo droid: autocorr@110Hz %.3f, @220Hz %.3f, droidB@110Hz %.3f\n", ac110a, ac220a, ac110b);
+        check(ac110a > ac220a && ac110a > 0.25, "Robo Droid pitch is fixed by Note, independent of the input pitch");
+        check(ac110b > 0.25, "Robo Droid keeps the fixed pitch for a 330 Hz input too");
+        check(rmsOf(droidA, 11025, 44100) > 0.003, "Robo Droid sounds on a voiced modulator");
+        check(maxDiff(droidA, droidB) > 1e-4, "Robo Droid formant follows the input words");
+        // Lex style: the tight comb passes the dry voice plus a metallic ring; different sound.
         const Run lex = renderRobo(1, 45.0, toneSig(220.0));
-        std::printf("   robo lexicon: RMS %.4f (Boss %.4f)\n", rmsOf(lex, 11025, 44100),
-                    rmsOf(bossA, 11025, 44100));
-        check(rmsOf(lex, 11025, 44100) > 0.003, "Robo Lexicon comb sounds on a voiced modulator");
-        check(maxDiff(lex, bossA) > 1e-3, "Robo Lexicon differs from Robo Boss");
+        std::printf("   robo lex: RMS %.4f (Droid %.4f)\n", rmsOf(lex, 11025, 44100),
+                    rmsOf(droidA, 11025, 44100));
+        check(rmsOf(lex, 11025, 44100) > 0.003, "Robo Lex comb sounds on a voiced modulator");
+        check(maxDiff(lex, droidA) > 1e-3, "Robo Lex differs from Robo Droid");
         const double lex220 = goertzel(lex.l, 22050, 22050, 220.0);
-        check(lex220 > 0.0, "Robo Lexicon keeps the dry pitch present");
+        check(lex220 > 0.0, "Robo Lex keeps the dry pitch present");
         // Block-split invariance in Robo mode (the comb index and formant states are per-sample).
         {
             auto renderBlocks = [&](std::vector<uint32_t> blocks, int style) {
@@ -1857,10 +1901,10 @@ void testFutureMode()
             };
             const Run a = renderBlocks({}, 0);
             const Run b = renderBlocks({1}, 0);
-            check(maxDiff(a, b) == 0.0, "Robo Boss 1-frame blocks bit-identical");
+            check(maxDiff(a, b) == 0.0, "Robo Droid 1-frame blocks bit-identical");
             const Run c = renderBlocks({}, 1);
             const Run d = renderBlocks({1}, 1);
-            check(maxDiff(c, d) == 0.0, "Robo Lexicon 1-frame blocks bit-identical");
+            check(maxDiff(c, d) == 0.0, "Robo Lex 1-frame blocks bit-identical");
         }
     }
 }
@@ -1993,9 +2037,9 @@ void testVoices()
         };
         const Run mono = voice(0, 0, 1), stereo = voice(1, 0, 1), hot = voice(1, 12, 1);
         const Run baseline = voice(1, 0, 0);
-        const bool lexicon = !std::strcmp(key, "planet-rock") || !std::strcmp(key, "short-circuit");
-        check(lexicon ? maxDiff(stereo, baseline) == 0 : maxDiff(stereo, baseline) > 0.001,
-              "Detail affects the vocoders and Boss while leaving both delay voices intact");
+        const bool lex = !std::strcmp(key, "planet-rock") || !std::strcmp(key, "short-circuit");
+        check(lex ? maxDiff(stereo, baseline) == 0 : maxDiff(stereo, baseline) > 0.001,
+              "Detail affects the vocoders and Droid while leaving both delay voices intact");
         double side = 0;
         for (uint32_t i = 0; i < s.frames; ++i)
         {
@@ -2104,8 +2148,8 @@ void testVoices()
         const int d = static_cast<int>(std::round(44.1 * ms));
         const auto first = peakOf(out, d - 1, d + 2);
         const auto second = peakOf(out, 2*d - 2, 2*d + 5);
-        check(first > 0.06 && peakOf(out, 50, d - 1) < 0.01, "Lexicon delay matches the display");
-        check(second > first * 0.2 && second < first, "Lexicon feedback recirculates a damped return");
+        check(first > 0.06 && peakOf(out, 50, d - 1) < 0.01, "Lex delay matches the display");
+        check(second > first * 0.2 && second < first, "Lex feedback recirculates a damped return");
     }
 
     // Dry attack, first return and filtered second return of a 0.2 impulse
@@ -2127,9 +2171,9 @@ void testVoices()
 
     // Fixed pitch with an independently transposed spectral envelope. A tone
     // in the speech input opens a different set of harmonics after Shift.
-    auto boss = [&](double shift) {
+    auto droid = [&](double shift) {
         Instance v;
-        check(v.preset("boss-robot"), "Boss Robot");
+        check(v.preset("boss-robot"), "Fixed Robot");
         v.set(3, shift);
         v.set(10, 0);
         v.activate();
@@ -2138,10 +2182,10 @@ void testVoices()
         probe.sig = [](uint64_t i, int, int) { return static_cast<float>(0.22 * std::sin(i * (6.283185307 * 660 / 44100))); };
         return render(v, probe);
     };
-    const auto normal = boss(0), up = boss(12);
+    const auto normal = droid(0), up = droid(12);
     auto harmonic = [](const Run& run, int n) { return goertzelHann(run.l, 22050, 22050, 110 * n); };
     check(harmonic(normal, 6) > 4 * harmonic(normal, 12) && harmonic(up, 12) > 4 * harmonic(up, 6),
-          "Boss formant moves an octave independently of the Note");
+          "Droid formant moves an octave independently of the Note");
     check(harmonic(up, 11) > 1e-7, "odd harmonics keep the original pitch after formant shift");
 
     auto tail = [&](const char* preset, bool freeze) {
@@ -2200,9 +2244,149 @@ void testSleep()
     in.deactivate();
 }
 
+// Holds control_state.h to the audio: in every engine, and in every state that puts controls to sleep, a control the
+// panel grays out must change nothing and one it leaves lit must change something.
+void testControlState()
+{
+#ifndef SP16PLUGINS_UNIT // thousands of short renders: a desktop build proves the table for both
+    std::printf("-- grayed controls against the sound\n");
+    using Patch = std::vector<std::pair<clap_id, double>>;
+    struct Case
+    {
+        const char* name;
+        Patch patch;
+    };
+    // Every stage does something, so a control only stays silent when nothing listens to it.
+    const Patch base{{22, .5}, {24, .3}, {29, .3}, {32, .4}, {37, .5}, {19, .3}, {17, .3}, {25, 52}, {10, .5}};
+    const Case engines[] = {{"Classic", {{30, 0}}}, {"Intergalactic", {{30, 2}}}, {"Clockwork", {{30, 4}}},
+                            {"Crystal", {{30, 1}}}, {"Glass", {{30, 1}, {36, 1}}}, {"Droid", {{30, 3}}},
+                            {"Planet", {{30, 3}, {31, 1}}}, {"Circuit", {{30, 3}, {31, 1}, {35, 1}}}, {"Daft", {{30, 5}}}};
+    const Case states[] = {{"as is", {}}, {"one note", {{25, 0}}}, {"external carrier", {{2, 1}}}, {"buzz", {{23, 0}}},
+                           {"hiss", {{23, 2}}}, {"no balance", {{24, 0}}}, {"hold", {{9, 1}}}, {"dry", {{6, 0}}},
+                           {"no sibilance", {{10, 0}}}, {"live input", {}}};
+    constexpr uint64_t from = 8820, frames = 22050;
+    const auto talk = makeTalk(88200);
+    struct Tally
+    {
+        int grayed = 0, lit = 0, wrong = 0;
+        double loudestGray = -999, quietestLit = 999;
+    };
+    const auto measure = [&](const Case& engine) {
+        Tally tally;
+        for (const auto& state : states)
+        {
+            const bool live = !std::strcmp(state.name, "live input");
+            double values[zilla::kParamCount];
+            const auto play = [&](clap_id id, double value) {
+                Instance in;
+                for (const Patch* patch : {&base, &engine.patch, &state.patch})
+                    for (const auto& [param, v] : *patch)
+                        in.set(param, v);
+                for (uint32_t i = 0; i < zilla::kParamCount; ++i)
+                    values[i] = in.value(i + 1);
+                Spec s;
+                s.frames = frames;
+                s.sig = [&](uint64_t f, int ch, int port) -> float {
+                    return port ? 0 : ch ? .8f * talk[(f + 41037) % talk.size()] : talk[(f + 41000) % talk.size()];
+                };
+                if (in.value(9) > .5) // Hold needs a sound to catch
+                {
+                    in.set(9, 0);
+                    s.events.push_back({6300, 9, 1});
+                }
+                if (id)
+                    s.events.push_back({from, id, value});
+                clap_event_note_t pad{{sizeof pad, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_ON, 0}, 1, 0, 0, 60, 1};
+                Spec silence;
+                silence.frames = 64;
+                silence.sig = [](uint64_t, int, int) { return 0.f; };
+                if (live)
+                    static_cast<const sixteen_plugin_audio_input_t*>(in.p->get_extension(in.p, SIXTEEN_EXT_AUDIO_INPUT))
+                        ->set_source(in.p, SIXTEEN_INPUT_EXTERNAL);
+                else
+                    s.events.push_back({9500, 13, 57}); // Glide needs a note to glide to
+                in.activate();
+                if (live) // two pads: a chord is what Tolerance works on
+                    render(in, silence, &pad.header);
+                pad.note_id = 2;
+                pad.key = 64;
+                return render(in, s, live ? &pad.header : nullptr);
+            };
+            const Run reference = play(0, 0);
+            const double loud = rmsOf(reference, from, frames);
+            check(loud > 1e-6, "every state sounds");
+            Instance info;
+            for (clap_id id = 1; id <= zilla::kParamCount; ++id)
+            {
+                // Pads replace the saved notes, and a glide between two of them is testPitchBend's business.
+                if (live && id == zilla::kGlide)
+                    continue;
+                // The choice of engine and model stays lit at Mix 0%: it picks the voice that Mix brings in.
+                if (values[zilla::kMix - 1] == 0 && (id == zilla::kMode || id == zilla::kRoboStyle ||
+                                                     id == zilla::kFutureVoice || id == zilla::kDelayVoice))
+                    continue;
+                clap_param_info_t p{};
+                info.params->get_info(info.p, id - 1, &p);
+                const bool stepped = (p.flags & CLAP_PARAM_IS_STEPPED) != 0;
+                const bool gray = zilla::inactiveReason(zilla::VocoderParam(id), values, live) != nullptr;
+                double best = -999;
+                for (double position : {0.0, 1.0, .4, .75})
+                {
+                    double v = p.min_value + position * (p.max_value - p.min_value);
+                    v = stepped ? std::round(v) : v;
+                    if ((id == zilla::kModSrc && v >= 3) || (id == zilla::kCarSrc && v >= 4))
+                        continue; // nothing is plugged into the aux input
+                    const Run moved = play(id, v);
+                    double e = 0;
+                    for (uint64_t i = from; i < frames; ++i)
+                        e += (std::pow(moved.l[i] - reference.l[i], 2) + std::pow(moved.r[i] - reference.r[i], 2)) / 2;
+                    if (e > 0)
+                        best = std::max(best, 10 * std::log10(e / double(frames - from)) - 20 * std::log10(loud));
+                    if (!gray && best > -100)
+                        break;
+                }
+                if (gray ? best > -60 : best < -120)
+                    std::printf("  %s, %s: %s is %s, but moving it changes %.0f dB\n", engine.name, state.name, p.name,
+                                gray ? "gray" : "lit", best);
+                tally.wrong += gray ? best > -60 : best < -120;
+                ++(gray ? tally.grayed : tally.lit);
+                if (gray)
+                    tally.loudestGray = std::max(tally.loudestGray, best);
+                else
+                    tally.quietestLit = std::min(tally.quietestLit, best);
+            }
+        }
+        return tally;
+    };
+    std::vector<std::future<Tally>> jobs;
+    for (const auto& engine : engines)
+        jobs.push_back(std::async(std::launch::async, measure, std::cref(engine)));
+    Tally all;
+    for (auto& job : jobs)
+    {
+        const Tally t = job.get();
+        all = {all.grayed + t.grayed, all.lit + t.lit, all.wrong + t.wrong, std::max(all.loudestGray, t.loudestGray),
+               std::min(all.quietestLit, t.quietestLit)};
+    }
+    std::printf("  %d gray (at most %.0f dB), %d lit (at least %.0f dB)\n", all.grayed, all.loudestGray, all.lit, all.quietestLit);
+    check(all.wrong == 0 && all.grayed > 1000 && all.lit > 1000, "a control is gray exactly when it does nothing");
+#endif
+}
+
 void testScreen()
 {
     std::printf("-- screen\n");
+    using namespace zilla;
+    namespace ui = panel;
+    // Where a finger goes on the unit's canvas.
+    enum { Play, Voice, Speech, Synth, Chord, InOut };
+    const auto tabX = [](int i) { return 245 + 77 * i; };
+    constexpr int tabs = 24, holdX = 712, plate = 165, back = 35, names = 103, next = 171, dials = 246, fixX = 491, fixY = 153;
+    constexpr int dialX[] = {48, 184, 321, 458, 595, 732};
+    const auto cardX = [](int i) { return 78 + 156 * (i % 5); };
+    const auto cardY = [](int i) { return 70 + 142 * (i / 5); };
+    constexpr Rect window{10, 10, 186, 178};
+
     Instance in;
     in.activate();
     check(in.screen && in.screenV1, "screen extensions offered");
@@ -2210,282 +2394,710 @@ void testScreen()
     check(in.screen->preferred_size(in.p, &pw, &ph) && pw == 780 && ph == 285, "preferred canvas 780x285");
     Surface sf(780, 285);
     in.screen->on_open(in.p, 780, 285);
-    gRedraws.store(0);
     uint32_t n = 0;
     std::vector<sixteen_screen_rect_t> rects;
     check(screenDirtyOk(in, sf, true, SIXTEEN_SCREEN_MAX_DIRTY, n, rects), "first render paints everything, one full rect");
+    gRedraws.store(0);
     check(screenDirtyOk(in, sf, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects) && n == 0, "idle render changes nothing");
+    check(gRedraws.load() == 0, "an idle panel lets the host rest");
     writePpm(std::string(outDir) + "/screen-idle.ppm", sf);
 
-    // Play input while the page is open: the band meters should ask for redraws and report only their rectangle.
+    const auto checkIncremental = [&](int line = __builtin_LINE()) {
+        Surface reference(sf.w, sf.h);
+        const bool painted = screenDirtyOk(in, reference, true, 1, n, rects);
+        for (size_t i = 0; i < sf.px.size(); ++i)
+            if (reference.px[i] != sf.px[i])
+            {
+                std::printf("  first stale pixel: %d, %d\n", int(i % sf.stride), int(i / sf.stride));
+                break;
+            }
+        check(painted && reference.px == sf.px, "incremental paint matches a clean full render", line);
+    };
+    const auto update = [&](const char* what, int line = __builtin_LINE()) {
+        check(screenDirtyOk(in, sf, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects), what, line);
+    };
+    const auto within = [&](std::initializer_list<Rect> areas) {
+        return n > 0 && std::all_of(rects.begin(), rects.end(), [&](const auto& r) {
+            return std::any_of(areas.begin(), areas.end(), [&](const Rect& a) {
+                return r.x >= a.x && r.y >= a.y && r.x + r.width <= a.x + a.w && r.y + r.height <= a.y + a.h;
+            });
+        });
+    };
+    const auto count = [&](Rect r, auto&& wanted) {
+        int found = 0;
+        for (int y = r.y; y < r.y + r.h; ++y)
+            for (int x = r.x; x < r.x + r.w; ++x)
+                found += wanted(sf.px[size_t(y) * sf.stride + x]);
+        return found;
+    };
+    const auto bright = [](uint32_t p) { return std::max({p >> 16 & 255, p >> 8 & 255, p & 255}) > 190; };
+    // A finger lands on the target and lifts a neighbour away, as it does on a resistive panel.
+    const auto tap = [&](int x, int y, int dx = 0, int dy = 0, int line = __builtin_LINE()) {
+        check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, x, y), "panel tap begins", line);
+        check(in.screen->touch(in.p, SIXTEEN_TOUCH_UP, x + dx, y + dy), "panel tap ends", line);
+        check(screenDirtyOk(in, sf, false, 1, n, rects) && n <= 1, "changed panels fit one dirty rectangle", line);
+        checkIncremental(line);
+    };
+    const auto slide = [&](int x0, int y0, int x1, int y1, int line = __builtin_LINE()) {
+        check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, x0, y0) && in.screen->touch(in.p, SIXTEEN_TOUCH_MOVE, x1, y1), "a finger slides", line);
+        update("slide repaint", line);
+        checkIncremental(line);
+        check(in.screen->touch(in.p, SIXTEEN_TOUCH_UP, x1, y1), "a finger lifts", line);
+        update("slide repaint", line);
+        checkIncremental(line);
+    };
+    const auto bank = [&] {
+        clap_remote_controls_page_t page{};
+        check(in.pages->count(in.p) == 1 && in.pages->get(in.p, 0, &page) && !in.pages->get(in.p, 1, &page), "open editor owns one bank");
+        return page;
+    };
+    const auto expectBank = [&](std::initializer_list<unsigned> ids, int line = __builtin_LINE()) {
+        const auto page = bank();
+        check(std::equal(ids.begin(), ids.end(), page.param_ids), "encoder order agrees with display", line);
+    };
+
+    // Sound moves the mouth and wakes the eyes, and nothing else. Without sound the robot says so.
+    constexpr Rect mouth{66, 104, 74, 24}, eyes{44, 46, 118, 40};
+    const auto lamps = [&](Rect r) { return count(r, bright); };
+    const int word = lamps(mouth), asleep = lamps(eyes);
+    check(word > 60, "a silent robot says that no voice comes in");
     Spec sc;
-    sc.frames = 17640;
+    sc.frames = 8192;
     sc.sig = testSignal;
-    sc.spans = {{0, 15435}};
     gRedraws.store(0);
     render(in, sc);
     check(gRedraws.load() > 0, "audio asks for redraws while the page is open");
-    check(screenDirtyOk(in, sf, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects) && n == 1 &&
-          rects[0].y + rects[0].height <= 50 && rects[0].width * rects[0].height < 10000,
-          "audio alone repaints only the meter glass in the header");
-    auto checkIncremental = [&]() {
-        Surface reference(sf.w, sf.h);
-        check(screenDirtyOk(in, reference, true, 1, n, rects) && reference.px == sf.px,
-              "incremental paint matches a clean full render");
-    };
+    update("audio repaint");
+    check(within({window}), "audio alone repaints only the face");
     checkIncremental();
+    const int wide = lamps(mouth);
+    check(wide > 300, "the mouth lights with the voice");
+    check(lamps(eyes) > asleep + 40, "a voice wakes the eyes");
+    sc.frames = 1024;
+    sc.sig = [](uint64_t f, int, int) { return float(.3 * std::sin(f * .05)); };
+    render(in, sc);
+    update("meter repaint");
+    check(n == 1 && within({ui::kMouth}), "a waking robot repaints only its mouth");
+    checkIncremental();
+    check(lamps(mouth) > 0 && lamps(mouth) < wide, "a pure tone opens the mouth less than a wide sound");
     writePpm(std::string(outDir) + "/screen-playing.ppm", sf);
-    auto tap = [&](int x, int y) {
-        check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, x, y), "panel tap begins");
-        check(in.screen->touch(in.p, SIXTEEN_TOUCH_UP, x, y), "panel tap ends");
-        check(screenDirtyOk(in, sf, false, 1, n, rects) && n == 1, "changed panels fit one dirty rectangle");
-        checkIncremental();
-    };
-    auto expectBank = [&](std::initializer_list<unsigned> ids) {
-        clap_remote_controls_page_t page{};
-        check(in.pages->count(in.p) == 1 && in.pages->get(in.p, 0, &page) &&
-              !in.pages->get(in.p, 1, &page), "open editor owns one bank");
-        check(std::equal(ids.begin(), ids.end(), page.param_ids), "encoder order agrees with display");
-    };
-    const auto beforeBrowse = in.saveState();
-    expectBank({3, 5, 7, 8, 37, 6});
-    // Probe opposite edges of every 108 x 47 target, including the space
-    // formerly occupied by the spectrum. Three pixels separate neighbours.
-    for (int side : {0, 1})
+    Spec silence;
+    silence.frames = 2048;
+    silence.sig = [](uint64_t, int, int) { return 0.f; };
+    for (int i = 0; i < 12; ++i)
     {
-        const auto bankTap = [&](int i) { tap(3 + 111 * i + 107 * side, 103 + 46 * side); };
-        bankTap(1);
-        expectBank({1, 2, 3, 4, 5, 6});
-        bankTap(2);
-        expectBank({7, 8, 9, 10, 11, 23});
-        bankTap(3);
-        expectBank({12, 13, 14, 15, 16, 17});
-        bankTap(4);
-        expectBank({18, 19, 20, 21, 22, 24});
-        bankTap(5);
-        expectBank({25, 26, 27, 28, 36, 37});
-        bankTap(6);
-        expectBank({30, 29, 31, 32, 33, 34, 35});
-        bankTap(0);
-        expectBank({3, 5, 7, 8, 37, 6});
+        render(in, silence);
+        update("falling meter repaint");
+        checkIncremental();
     }
-    check(!in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, 112, 125), "bank gutter does not select a neighbour");
-    tap(148, 3);
-    expectBank({13, 25, 26, 27, 28, 12});
-    tap(263, 49);
-    expectBank({3, 5, 7, 8, 37, 6});
-    check(in.saveState() == beforeBrowse, "bank navigation leaves every saved byte untouched");
-    const int centre[] = {48, 184, 321, 458, 595, 732};
+    check(lamps(mouth) != word, "a pause between words is not silence");
+    int frames = 0;
+    for (gRedraws.store(0); frames < 200; ++frames)
+    {
+        update("waiting repaint");
+        if (!gRedraws.exchange(0))
+            break;
+    }
+    check(frames > 10 && frames < 60, "the panel counts about a second of silence and then rests");
+    check(lamps(mouth) == word && lamps(eyes) == asleep, "after a second without a voice the robot says so");
+    checkIncremental();
+
+    // Tabs, from edge to edge. None of them is part of the sound.
+    const auto fresh = in.saveState();
+    const std::initializer_list<unsigned> banks[] = {{3, 5, 7, 8, 37, 6}, {3, 4, 5, 37, 22, 29}, {7, 8, 10, 11, 23, 24},
+                                                     {12, 14, 15, 16, 17, 18}, {13, 25, 26, 27, 28, 17}, {19, 20, 32, 29, 21, 6}};
+    expectBank(banks[Play]);
+    for (int side : {-36, 36})
+        for (int i : {1, 2, 3, 4, 5, 0})
+        {
+            tap(tabX(i) + side, tabs + side / 2, side < 0 ? 20 : -20, 20);
+            expectBank(banks[i]);
+        }
+    check(!in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, 776, 100), "the frame is not consumed");
+    check(in.saveState() == fresh, "browsing leaves every saved byte untouched");
+
+    // Dials.
     const int ids[] = {3, 5, 7, 8, 37, 6};
     for (int i = 0; i < 6; ++i)
     {
-        const int id = ids[i], x = centre[i], y = i == 5 ? 237 : 190;
+        const int id = ids[i], y = i == 5 ? 275 : 210;
         const double old = in.value(id);
-        check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, x, 212) && in.value(id) == old, "dial grabs without a jump");
+        check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, dialX[i], dials) && in.value(id) == old, "dial grabs without a jump");
         check(in.screen->touch(in.p, SIXTEEN_TOUCH_MOVE, 399, y) &&
               in.screen->touch(in.p, SIXTEEN_TOUCH_UP, 399, y) && in.value(id) != old, "dial keeps its initial column");
-        check(screenDirtyOk(in, sf, false, 8, n, rects) && n == 1 && rects[0].width < 140,
-              "one dial repaints only its own column");
+        update("dial repaint");
+        check(std::count_if(rects.begin(), rects.end(), [](const auto& r) { return r.y >= 190 && r.width <= 140; }) == 1 &&
+              within({window, {0, 194, 780, 91}}), "one dial repaints only its own column, and the eyes that follow it");
         checkIncremental();
         gRedraws.store(0);
         in.set(id, old);
         check(gRedraws.load() > 0, "host knob requests a repaint even with stationary meters");
-        check(screenDirtyOk(in, sf, false, 8, n, rects) && n == 1, "host turn repaints a dial");
+        update("host turn repaints a dial");
+        check(n > 0, "host turn repaints a dial");
         checkIncremental();
     }
-    tap(344, 75);
-    expectBank({1, 2, 24, 29, 18, 6});
-    tap(290, 173);
-    check(in.value(1) == 1 && in.value(2) == 3, "send split chooses L speech and R carrier");
-    writePpm(std::string(outDir) + "/screen-split.ppm", sf);
-    tap(480, 173);
-    check(in.value(1) == 2 && in.value(2) == 2, "swap reverses both sides");
-    tap(86, 173);
-    check(in.value(1) == 2 && in.value(2) == 0, "synth on preserves speech");
-    tap(86, 173);
-    check(in.value(1) == 2 && in.value(2) == 2, "synth off restores the previous external carrier");
-    auto route = [&](int source, int carrier) {
-        const auto before = sf.px;
-        in.set(1, source);
-        in.set(2, carrier);
-        check(screenDirtyOk(in, sf, false, 8, n, rects) && n > 0 && sf.px != before,
-              "channel readouts and Keys availability update without audio");
-        for (const auto& r : rects)
-            check(r.height <= 85, "source update does not repaint a full view");
-        checkIncremental();
-    };
-    route(1, 4);
-    route(3, 4);
-    writePpm(std::string(outDir) + "/screen-aux.ppm", sf);
-    route(0, 0);
-    check(in.saveState() == beforeBrowse, "send setup preserves synth notes and tone");
-    in.set(6, .42);
-    check(screenDirtyOk(in, sf, false, 8, n, rects) && n > 0, "host Mix update clears Wet Only");
-    checkIncremental();
-    tap(667, 173);
-    check(in.saveState() == beforeBrowse, "Wet Only restores Mix without resetting the patch");
-    tap(211, 76);
-    expectBank({3, 5, 7, 8, 37, 6});
-    // The right pad edits both response times.
-    const double a0 = in.value(7), r0 = in.value(8);
-    check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, 566, 213), "touch down in the response pad is consumed");
-    check(in.screen->touch(in.p, SIXTEEN_TOUCH_MOVE, 610, 190), "touch move consumed");
-    check(in.screen->touch(in.p, SIXTEEN_TOUCH_UP, 610, 190), "touch up consumed");
-    check(in.value(7) != a0 && in.value(8) != r0, "pad drag edits Attack and Release");
-    check(! in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, 0, 0), "corner touch is not consumed");
-    check(screenDirtyOk(in, sf, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects) && n >= 1, "pad render reports dirty rects");
-    // Selector: turn shifts, push toggles Hold.
-    const double sh0 = in.value(3), h0 = in.value(9);
-    check(in.screen->selector_turn(in.p, 1) && std::fabs(in.value(3) - (sh0 + 1.0)) < 1e-9, "selector turn moves Shift");
-    check(screenDirtyOk(in, sf, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects), "selector turn repaints");
-    check(in.screen->selector_push(in.p) && std::fabs(in.value(9) - (h0 > 0.5 ? 0.0 : 1.0)) < 1e-9, "selector push toggles Hold");
-    check(screenDirtyOk(in, sf, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects), "selector push repaints");
-    writePpm(std::string(outDir) + "/screen-edited.ppm", sf);
-    const auto initial = in.saveState();
-    tap(224, 24);
-    writePpm(std::string(outDir) + "/screen-keys.ppm", sf);
-    expectBank({13, 25, 26, 27, 28, 12});
-    tap(279, 125);
-    check(in.saveState() == initial, "opening Keys and targeting an extra voice leaves sound intact");
-    tap(88, 161);
-    check(in.value(25) == 37 && in.value(13) == 45, "black key adds C sharp to the second slot");
-    for (int x : {24, 88, 135, 292, 500, 642})
+    check(in.saveState() == fresh, "host turns restore the patch");
+    // A control that swings both ways is easy to put back in the middle.
+    in.set(3, 4);
+    slide(dialX[0], 230, dialX[0], 244);
+    check(in.value(3) == 0, "Shift catches at 0");
+
+    // Choices: a tap steps, a drag turns through them, and a drifting tap is still a tap.
+    tap(tabX(Synth), tabs);
+    tap(dialX[0], dials);
+    check(in.value(12) == 1, "tapping a choice steps to the next");
+    tap(dialX[0], dials, 18, -20);
+    check(in.value(12) == 2, "a tap that drifts 20 pixels is still one step");
+    tap(dialX[0], dials);
+    check(in.value(12) == 0, "taps wrap round");
+    slide(dialX[0], 270, dialX[0], 210);
+    check(in.value(12) == 2, "a drag turns through the choices");
+    for (int i : {1, 2, 0})
     {
-        const int phase = x == 24 ? SIXTEEN_TOUCH_DOWN : x == 642 ? SIXTEEN_TOUCH_UP : SIXTEEN_TOUCH_MOVE;
-        check(in.screen->touch(in.p, phase, x, 160), "slide across adjacent white and black keys");
-        check(screenDirtyOk(in, sf, false, 2, n, rects), "key movement stays inside its reported areas");
+        tap(254 + 75 * i, 130, 0, 20);
+        check(in.value(12) == i, "the wave buttons");
+    }
+    check(in.saveState() == fresh, "the synth is back as it was");
+    tap(tabX(Speech), tabs);
+    for (int i : {0, 2, 1})
+    {
+        tap(543 + 89 * i, 72, 0, 15);
+        check(in.value(23) == i, "the buzz and hiss buttons");
+    }
+    tap(dialX[4], dials);
+    tap(dialX[4], dials);
+    tap(dialX[4], dials);
+    check(in.saveState() == fresh, "three steps of their dial come round");
+
+    // Every picture answers to a finger, across and up, and rests on its limits.
+    const auto rub = [&](int tab, Rect area, clap_id x, clap_id y, int line = __builtin_LINE()) {
+        tap(tabX(tab), tabs);
+        const double x0 = in.value(x), y0 = y ? in.value(y) : 0;
+        slide(area.x + area.w / 5, area.y + area.h * 4 / 5, area.x + area.w * 4 / 5, area.y + area.h / 5, line);
+        const double x1 = in.value(x), y1 = y ? in.value(y) : 1;
+        slide(area.x + area.w * 4 / 5, area.y + area.h / 5, area.x + area.w / 5, area.y + area.h * 4 / 5, line);
+        check(in.value(x) < x1 && (!y || in.value(y) < y1), "right and up is more", line);
+        check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, area.x + area.w / 2, area.y + area.h / 2) &&
+              in.screen->touch(in.p, SIXTEEN_TOUCH_UP, 0, 284), "a drag leaves its picture", line);
+        clap_param_info_t p{};
+        in.params->get_info(in.p, x - 1, &p);
+        check(in.value(x) == p.min_value, "a drag past the edge rests on the limit", line);
+        in.set(x, x0);
+        if (y)
+            in.set(y, y0);
+        update("picture repaint", line);
+        checkIncremental(line);
+    };
+    constexpr Rect face{26, 40, 154, 90};
+    for (int t = 0; t < 6; ++t)
+        rub(t, face, 3, 5);
+    rub(Voice, {233, 80, 516, 80}, 3, 5);
+    rub(Speech, {230, 80, 110, 90}, 7, 0);
+    rub(Speech, {372, 80, 90, 90}, 8, 0);
+    rub(Speech, {559, 100, 180, 70}, 11, 10);
+    rub(Synth, {481, 80, 238, 60}, 15, 16);
+    check(in.saveState() == fresh, "the pictures touch nothing else");
+    // A finger that lands on a grip picks it up where it is, and one that lands elsewhere calls it over.
+    for (auto [tab, x, y] : {std::array{int(Voice), 491, 120}, {Speech, 280, 84}, {Speech, 652, 152}, {Synth, 680, 110}})
+    {
+        tap(tabX(tab), tabs);
+        check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, x + 9, y - 6), "grab a grip");
+        update("grab repaint");
+        check(in.saveState() == fresh, "picking up a grip does not move it");
+        check(in.screen->touch(in.p, SIXTEEN_TOUCH_MOVE, x + 49, y - 6), "move a grip");
+        update("grip repaint");
+        checkIncremental();
+        check(in.saveState() != fresh, "and then it follows");
+        in.screen->touch(in.p, SIXTEEN_TOUCH_UP, x + 49, y - 6);
+        in.loadState(fresh);
+        update("grip repaint");
+    }
+    // The VOICE picture draws filters only for a robot that has them. Droid shows the last moments of the voice instead.
+    for (const bool droid : {false, true})
+    {
+        if (droid)
+            in.set(30, 3);
+        tap(tabX(Voice), tabs);
+        const auto outline = [&](double sharp) {
+            in.set(5, sharp);
+            update("the voice picture");
+            std::vector<uint32_t> part;
+            for (int y = 80; y < 166; ++y)
+                part.insert(part.end(), &sf.px[size_t(y) * sf.stride + 225], &sf.px[size_t(y) * sf.stride + 400]);
+            return part;
+        };
+        check((outline(.1) == outline(.9)) == droid, "Sharp narrows the filters of a robot that has them");
+        checkIncremental();
+        in.loadState(fresh);
+        update("the voice picture");
+    }
+    // While a control moves, and for a moment after, the plate reads out what it does.
+    const auto rest = [&](int line = __builtin_LINE()) {
+        for (int i = 0; i < 80 && (i == 0 || n > 0 || gRedraws.exchange(0)); ++i)
+            update("the panel comes to rest", line);
+        checkIncremental(line);
+    };
+    tap(tabX(Play), tabs);
+    rest();
+    const auto resting = sf.px;
+    const auto plateMoved = [&] {
+        for (int y = ui::kPlate.y; y < ui::kPlate.y + ui::kPlate.h; ++y)
+            if (!std::equal(&sf.px[size_t(y) * sf.stride + ui::kPlate.x], &sf.px[size_t(y) * sf.stride + ui::kPlate.x + ui::kPlate.w],
+                            &resting[size_t(y) * sf.stride + ui::kPlate.x]))
+                return true;
+        return false;
+    };
+    for (int i = 0; i < 6; ++i)
+    {
+        const double old = in.value(ids[i]);
+        in.set(ids[i], old * .5 + .1);
+        update("an encoder turns");
+        check(plateMoved(), "an encoder turn explains its control");
+        checkIncremental();
+        in.set(ids[i], old);
+        rest();
+        check(sf.px == resting, "the name returns after a turn");
+    }
+    in.loadState(fresh);
+    in.set(3, 5);
+    in.set(5, .9);
+    update("a preset");
+    check(!plateMoved(), "a preset is not a turn");
+    in.set(3, 0);
+    in.set(5, .5);
+    rest();
+    check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, 103, 84), "hold the face");
+    update("held face");
+    check(std::any_of(rects.begin(), rects.end(), [](const auto& r) { return r.y == ui::kPlate.y; }), "the plate shows the values");
+    check(plateMoved(), "the plate shows both");
+    checkIncremental();
+    in.screen->touch(in.p, SIXTEEN_TOUCH_UP, 103, 84);
+    in.set(3, 0);
+    in.set(5, .5);
+    rest();
+    check(sf.px == resting, "the name returns to the plate");
+    // The voice page shows each band where it is.
+    tap(tabX(Voice), tabs);
+    sc.frames = 4096;
+    sc.sig = testSignal;
+    render(in, sc);
+    update("bands repaint");
+    check(within({window, {217, 72, 548, 100}}), "sound repaints the face and the bands");
+    checkIncremental();
+    tap(tabX(Play), tabs);
+
+    // Selector: turn shifts, push toggles Hold, which also has its own button.
+    check(in.screen->selector_turn(in.p, 1) && std::fabs(in.value(3) - 1.0) < 1e-9, "selector turn moves Shift");
+    update("selector turn repaints");
+    checkIncremental();
+    check(in.screen->selector_push(in.p) && in.value(9) == 1, "selector push toggles Hold");
+    update("selector push repaints");
+    checkIncremental();
+    tap(holdX, tabs, 0, 20);
+    check(in.value(9) == 0, "Hold button");
+    in.set(3, 0);
+    update("host edits repaint");
+
+    // Keyboard. Whites are 36.3 pixels apart from x = 219, two octaves up from C2.
+    writePpm(std::string(outDir) + "/screen-keys.ppm", sf);
+    const auto white = [](int i) { return int(219 + 36.27 * i + 18); };
+    const auto slot = [](int i) { return int(283 + 83.2 * (i + .5)); };
+    const auto shape = [](int i) { return 335 + 104 * i; };
+    constexpr int row = 70, low = 168, high = 110, octaveDown = 247, octaveUp = 735;
+    constexpr Rect bed{217, 91, 548, 94};
+    tap(white(2), low);
+    check(in.value(13) == 40, "a key of the play page tunes the robot");
+    tap(white(5), low);
+    check(in.saveState() == fresh, "A2 is where it started");
+    tap(tabX(Chord), tabs);
+    tap(slot(1), row, 20);
+    check(in.saveState() == fresh, "choosing a slot leaves the sound alone");
+    tap(white(0) + 18, high);
+    check(in.value(25) == 37 && in.value(13) == 45, "a black key adds C sharp to the second slot");
+    tap(white(0) + 18, high);
+    check(in.value(25) == 0, "the same key takes it away");
+    for (int x : {white(0), white(0) + 18, white(1), white(4), white(5), white(7)})
+    {
+        const int phase = x == white(0) ? SIXTEEN_TOUCH_DOWN : x == white(7) ? SIXTEEN_TOUCH_UP : SIXTEEN_TOUCH_MOVE;
+        check(in.screen->touch(in.p, phase, x, x == white(0) + 18 ? high : low), "slide across adjacent white and black keys");
+        update("key movement stays inside its reported areas");
         checkIncremental();
     }
     check(in.value(25) == 48 && in.value(13) == 45, "slide ends on C3 without retuning the first slot");
-    tap(716, 196);
-    check(in.value(25) == 0, "OFF removes only the selected extra note");
-    tap(165, 125);
-    tap(720, 125);
-    check(in.saveState() == initial, "octave paging changes only the keyboard view");
-    tap(39, 203);
-    check(in.value(13) == 48, "root C3 on the next keyboard page");
-    tap(34, 124);
-    tap(533, 205);
-    check(in.value(13) == 45, "restore A2");
-    tap(224, 24);
-    tap(334, 73);
-    tap(690, 122);
-    writePpm(std::string(outDir) + "/screen-carrier.ppm", sf);
-    tap(111, 221);
-    check(in.value(2) == 3, "carrier picker selects In R");
-    tap(150, 123);
-    tap(102, 185);
-    check(in.value(1) == 1 && in.value(2) == 3, "modulator picker selects In L independently");
-    tap(150, 123);
-    tap(373, 260);
-    check(in.value(1) == 1, "cancel preserves routing");
-    tap(150, 123);
-    tap(102, 145);
-    tap(690, 122);
-    tap(98, 261);
-    check(in.saveState() == initial, "recall main stereo input and internal carrier");
-    tap(217, 73);
-    tap(680, 255);
-    check(in.value(6) > 0.45 && in.value(6) < 0.55 && in.value(37) == 0, "Mix uses the rightmost slider");
-    tap(526, 255);
-    check(in.value(37) > 0.70 && in.value(37) < 0.80, "Detail uses the Detail slider");
-    const double attack = in.value(7), release = in.value(8), detail = in.value(37);
-    tap(584, 24);
-    check(in.value(30) == 3, "Robo tab");
-    in.set(2, 6);
-    check(screenDirtyOk(in, sf, false, 1, n, rects) && n == 0, "Robo has no active carrier");
-    checkIncremental();
-    expectBank({3, 5, 13, 19, 37, 6});
-    tap(583, 179);
-    check(in.value(13) == 60 && in.value(19) > 0.4 && in.value(19) < 0.6 &&
-          in.value(7) == attack && in.value(8) == release, "Boss edits Note and Drive, preserving response");
-    tap(703, 81);
-    check(in.value(31) == 1, "Lexicon switch");
-    expectBank({33, 34, 20, 19, 32, 6});
-    tap(495, 253);
-    check(in.value(35) == 1 && in.value(33) == 6.8 && in.value(34) == 0.89 && in.value(37) == detail,
-          "Circuit button leaves Delay, Return and Detail in place");
-    tap(495, 253);
-    check(in.value(35) == 0, "Planet button restores the default voice");
-    tap(98, 158);
-    check(in.value(33) > 7 && in.value(33) < 9 && in.value(3) == sh0 + 1 && in.value(11) == 0.52,
-          "Lexicon pad controls delay independently of Shift and split frequency");
-    tap(332, 253);
-    check(in.value(32) > 0.5, "touch Width");
-    tap(86, 253);
-    check(in.value(9) == h0, "touch Hold");
-    tap(720, 24);
-    check(in.value(30) == 5, "Vocalist tab");
-    expectBank({13, 17, 3, 20, 32, 6});
-    tap(728, 78);
-    check(in.value(13) == 72, "Vocalist octave up");
-    tap(480, 78);
-    check(in.value(13) == 60, "Vocalist octave down");
-    tap(602, 78);
-    expectBank({13, 25, 26, 27, 28, 17});
-    tap(346, 78);
-    expectBank({1, 21, 29, 20, 19, 6});
-    tap(217, 73);
-    tap(286, 24);
-    check(in.value(30) == 2 && in.value(2) == 6, "return to Retro MAM reveals the saved carrier");
-    const auto oldPitch = in.value(13);
-    tap(695, 80);
-    check(in.value(30) == 4 && in.value(13) == oldPitch, "Moog 907 changes banks without changing Note");
-    tap(493, 22);
-    check(in.value(30) == 1, "Future tab");
-    expectBank({3, 5, 32, 37, 8, 6});
-    tap(611, 179);
-    check(in.value(32) > .5 && in.value(37) > .4 && in.value(37) < .6 &&
-          in.value(7) == attack && in.value(8) == release, "Future pad changes Width and Detail only");
-    in.set(37, detail);
-    tap(511, 80);
-    check(in.value(36) == 1 && in.value(13) == oldPitch, "Glass keeps the current note");
-    tap(695, 80);
-    check(in.value(36) == 0 && in.value(13) == oldPitch, "Crystal keeps the current note");
-    tap(280, 22);
-    check(in.value(30) == 4, "Retro remembers 907 during a visit to Future");
-    tap(511, 80);
-    check(in.value(30) == 2, "VF-11 toggle");
-    check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, 681, 255) &&
-          in.screen->touch(in.p, SIXTEEN_TOUCH_MOVE, 779, 252) &&
-          in.screen->touch(in.p, SIXTEEN_TOUCH_UP, 779, 252) &&
-          in.value(6) == 1 && in.value(37) == detail, "Mix keeps its drag across other controls");
+    tap(dialX[1], dials, 0, 35);
+    check(in.value(25) < 48, "a Chord dial turns its own slot");
+    in.set(25, 0);
+    tap(octaveUp, row);
+    tap(octaveDown, row);
+    check(in.saveState() == fresh, "octave paging changes only the keyboard view");
+    tap(tabX(Play), tabs);
+    tap(shape(3), row);
+    check(in.value(13) == 45 && in.value(25) == 49 && in.value(26) == 52 && in.value(27) == 0, "Major builds A C# E");
+    tap(white(0), low);
+    check(in.value(13) == 36 && in.value(25) == 40 && in.value(26) == 43, "the chord follows its root");
+    tap(shape(2), row);
+    check(in.value(25) == 39 && in.value(26) == 43, "Minor lowers the third");
+    writePpm(std::string(outDir) + "/screen-chord.ppm", sf);
+    in.set(26, 44);
+    tap(white(1), low);
+    check(in.value(13) == 38 && in.value(25) == 39 && in.value(26) == 44, "a hand-made chord stays where it is");
+    tap(shape(1), row);
+    check(in.value(25) == 45 && in.value(26) == 0, "Fifth keeps two notes");
+    in.set(13, 96);
+    tap(shape(3), row);
+    check(in.value(25) == 76 && in.value(26) == 79, "harmonies above C6 fold down an octave");
+    tap(shape(0), row);
+    check(in.value(25) == 0 && in.value(26) == 0, "Solo clears the harmony");
+    in.set(13, 45);
+    update("root restored");
+    check(in.saveState() == fresh, "chords use only the five notes");
 
-    tap(77, 76);
-    // Exercise rising and falling tips, the mirrored scope, and successive
-    // updates within a single segment. Keep the incremental surface intact.
-    for (int mode : {2, 4, 0, 1, 3, 5})
+    // A held pad lights its key without touching the patch.
+    clap_event_note_t pad{{sizeof pad, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_ON, 0}, 1, 0, 0, 40, 1};
+    Spec quiet = silence;
+    quiet.frames = 256;
+    for (int i = 0; i < 80; ++i)
     {
-        in.set(30, mode);
-        in.set(9, 0);
-        in.set(2, 0);
-        in.set(31, 0);
-        for (int frame = 0; frame < 8; ++frame)
+        render(in, quiet);
+        update("silence");
+    }
+    gRedraws.store(0);
+    render(in, quiet, &pad.header);
+    check(gRedraws.load() > 0, "a pad asks for a redraw");
+    update("held key repaint");
+    check(n == 1 && within({bed}), "a pad repaints only the keyboard");
+    checkIncremental();
+    const auto litKeys = [&] { // counted along the feet of the white keys
+        int lit = 0;
+        for (int i = 0; i < 15; ++i)
+            lit += count({white(i) - 14, 180, 6, 1}, [&](uint32_t p) { return (p >> 16 & 255) > (p & 255) + 60; }) > 3;
+        return lit;
+    };
+    check(litKeys() == 2, "the pad's key lights beside the robot's own");
+    in.set(13, 24);
+    for (int key : {91, 24, 60})
+    {
+        pad.key = int16_t(key);
+        render(in, quiet, &pad.header);
+        update("the keyboard follows the pads");
+        check(litKeys() == 1, "a pad outside the two octaves turns the page");
+        checkIncremental();
+        pad.header.type = CLAP_EVENT_NOTE_OFF;
+        render(in, quiet, &pad.header);
+        pad.header.type = CLAP_EVENT_NOTE_ON;
+        update("released key repaint");
+        checkIncremental();
+    }
+    in.set(13, 45);
+    update("root restored");
+    tap(tabX(Voice), tabs);
+    tap(tabX(Play), tabs);
+    check(in.saveState() == fresh, "pads never edit the patch");
+
+    // The line-up. A tap auditions, a second one takes the robot, and nothing else in the patch moves.
+    struct Look
+    {
+        int mode, style, future, delay;
+        std::initializer_list<unsigned> play;
+    };
+    const Look robots[] = {{2, 0, 0, 0, {3, 5, 7, 8, 37, 6}},   {4, 0, 0, 0, {3, 5, 7, 8, 37, 6}},   {0, 0, 0, 0, {3, 5, 7, 8, 37, 6}},
+                           {1, 0, 0, 0, {3, 5, 32, 37, 8, 6}},  {1, 0, 1, 0, {3, 5, 32, 37, 8, 6}},  {3, 0, 1, 0, {3, 5, 13, 19, 37, 6}},
+                           {3, 1, 1, 0, {33, 34, 20, 19, 32, 6}}, {3, 1, 1, 1, {33, 34, 20, 19, 32, 6}}, {5, 1, 1, 1, {13, 17, 3, 20, 32, 6}}};
+    const auto wears = [&](int i) {
+        const Look& r = robots[i];
+        return in.value(30) == r.mode && (r.mode != 3 || in.value(31) == r.style) && (r.mode != 1 || in.value(36) == r.future) &&
+               (r.mode != 3 || r.style == 0 || in.value(35) == r.delay);
+    };
+    const auto robotTest = [&](int i) {
+        check(wears(i), "the robot sets its engine and its model");
+        expectBank(robots[i].play);
+    };
+    tap(names, plate);
+    writePpm(std::string(outDir) + "/screen-lineup.ppm", sf);
+    check(in.saveState() == fresh, "looking at the line-up changes nothing");
+    for (int i = 1; i < 9; ++i)
+    {
+        tap(cardX(i), cardY(i), 20, 20);
+        robotTest(i);
+    }
+    render(in, sc);
+    update("the line-up is still");
+    check(n == 0, "sound does not repaint the line-up");
+    check(in.screen->selector_turn(in.p, -1), "the selector walks along the line-up");
+    update("selector in the line-up");
+    checkIncremental();
+    robotTest(7);
+    tap(cardX(7), cardY(7));
+    robotTest(7);
+    tap(tabX(Play), tabs);
+    expectBank(robots[7].play);
+    tap(names, plate);
+    check(in.screen->selector_push(in.p) && in.value(9) == 0, "a push closes the line-up without touching Hold");
+    update("line-up closes");
+    checkIncremental();
+    tap(names, plate);
+    tap(cardX(9), 240);
+    tap(next, plate);
+    robotTest(8);
+    tap(next, plate);
+    robotTest(0);
+    tap(back, plate);
+    robotTest(8);
+    // The metal above the dials takes the colours of the robot that is on now.
+    const auto metal = [&] {
+        const auto* row = &sf.px[size_t(191) * sf.stride];
+        return std::vector<uint32_t>(row + 210, row + 770);
+    };
+    auto worn = metal();
+    for (int i = 7; i >= 0; --i)
+    {
+        tap(back, plate, 20);
+        robotTest(i);
+        const auto now = metal();
+        check(now != worn, "each robot has a metal of its own");
+        worn = now;
+    }
+    check(in.saveState() == fresh, "a walk round all nine leaves every other setting alone");
+
+    // What the selector and the face do follows the robot.
+    for (int i = 0; i < 6; ++i)
+        tap(next, plate); // Lex Planet
+    rub(Play, face, 33, 34);
+    rub(Play, {240, 90, 300, 70}, 33, 34);
+    const double shift = in.value(3);
+    check(in.screen->selector_turn(in.p, 1) && in.value(33) > 6.8 && in.value(3) == shift, "the selector turns Delay here");
+    in.set(33, 6.8);
+    tap(next, plate);
+    tap(next, plate); // Daft
+    rub(Play, face, 3, 20);
+    rub(Voice, {233, 80, 516, 80}, 3, 0);
+    tap(tabX(Play), tabs);
+    check(in.screen->selector_turn(in.p, 1) && in.value(13) == 46, "and the note of Daft");
+    in.set(13, 45);
+    tap(next, plate);
+    in.set(36, 0);
+    in.set(31, 0);
+    in.set(35, 0);
+    update("models restored");
+    check(in.saveState() == fresh, "every other setting is still where it was");
+
+    // Routing.
+    tap(tabX(InOut), tabs);
+    const auto route = [](int i) { return int(321 + 88.8 * (i + .5)); };
+    constexpr int voiceRow = 74, toneRow = 118, splitRow = 162;
+    tap(390, splitRow);
+    check(in.value(1) == 1 && in.value(2) == 3, "split sends L to the voice and R to the tone");
+    writePpm(std::string(outDir) + "/screen-split.ppm", sf);
+    tap(506, splitRow);
+    check(in.value(1) == 2 && in.value(2) == 2, "swap reverses both sides");
+    tap(route(0), toneRow);
+    check(in.value(1) == 2 && in.value(2) == 0, "the synth takes the tone back and leaves the voice alone");
+    tap(506, splitRow);
+    check(in.value(1) == 2 && in.value(2) == 0, "swap waits for a split");
+    tap(route(3), toneRow);
+    check(in.value(1) == 2 && in.value(2) == 3, "In R is the tone");
+    tap(route(2), voiceRow);
+    check(in.value(1) == 1 && in.value(2) == 3, "In L is the voice");
+    for (int aux : {3, 4, 5, 3})
+    {
+        tap(route(4), voiceRow);
+        check(in.value(1) == aux, "one button steps through the voice's aux channels");
+        tap(route(4), toneRow);
+        check(in.value(2) == aux + 1, "and one through the tone's");
+    }
+    tap(route(0), voiceRow);
+    check(in.value(1) == 3, "the voice cannot come from the synth");
+    tap(route(1), voiceRow);
+    tap(route(0), toneRow);
+    tap(390, splitRow);
+    tap(390, splitRow);
+    check(in.saveState() == fresh, "a second tap on split puts both back");
+
+    // A picture that sleeps says why, and its button wakes it.
+    const auto wake = [&](clap_id id, double asleepAt, double awakeAt, int tab, int x, int line = __builtin_LINE()) {
+        tap(tabX(tab), tabs);
+        const double old = in.value(id);
+        in.set(id, asleepAt);
+        update("a picture goes to sleep", line);
+        checkIncremental(line);
+        tap(x, 84);
+        check(in.value(id) == asleepAt, "reading the notice changes nothing", line);
+        tap(x, fixY, 0, 0, line);
+        check(in.value(id) == awakeAt, "the button wakes the picture", line);
+        in.set(id, old);
+        update("a picture is awake", line);
+        checkIncremental(line);
+    };
+    for (int t = 0; t < 6; ++t)
+        wake(6, 0, 1, t, fixX);
+    for (int t : {Play, Synth, Chord})
+    {
+        wake(2, 1, 0, t, fixX);
+        wake(23, 2, 1, t, fixX);
+    }
+    wake(9, 1, 0, Speech, 348);
+    check(in.saveState() == fresh, "waking a picture sets one control");
+    in.set(30, 3);
+    in.set(31, 1);
+    for (int t : {Voice, Speech, Synth, Chord})
+    {
+        tap(tabX(t), tabs);
+        tap(fixX, fixY);
+        check(count({0, 0, 1, 285}, [](uint32_t p) { return p == ui::black; }) == 285, "a picture the robot lacks leads to the others");
+        tap(cardX(6), cardY(6));
+    }
+    in.set(30, 2);
+    in.set(31, 0);
+    tap(tabX(Play), tabs);
+    check(in.saveState() == fresh, "and changes nothing by itself");
+
+    // What is drawn gray is what control_state.h calls inactive, on every dial of every tab in every engine.
+    const auto litDial = [&](int i) { return count({dialX[i] - 23, 232, 46, 24}, [](uint32_t p) { return p == ui::white; }) > 0; };
+    int gray = 0, live = 0;
+    std::vector<bool> reached(kParamCount + 1);
+    for (int state = 0; state < 6; ++state)
+        for (int mode = 0; mode < 7; ++mode)
         {
-            Spec step;
-            step.frames = 256;
-            step.sig = [frame](uint64_t i, int, int) {
-                return float((frame % 3 == 0 ? 0.04 : 0.34) * std::sin((frame * 256 + i) * (0.027 + frame * 0.0061)));
-            };
-            render(in, step);
-            check(screenDirtyOk(in, sf, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects), "meter paints within its clip");
-            checkIncremental();
+            in.set(30, mode == 6 ? 3 : mode);
+            in.set(31, mode == 6 ? 1 : 0);
+            in.set(2, state == 1 ? 1 : 0);
+            in.set(23, state == 2 ? 0 : state == 3 ? 2 : 1);
+            in.set(9, state == 4 ? 1 : 0);
+            in.set(6, state == 5 ? 0 : 1);
+            double values[kParamCount];
+            for (uint32_t i = 0; i < kParamCount; ++i)
+                values[i] = in.value(i + 1);
+            for (int t = 0; t < 6; ++t)
+            {
+                tap(tabX(t), tabs);
+                const auto page = bank();
+                for (int i = 0; i < 6; ++i)
+                {
+                    const bool idle = inactiveReason(VocoderParam(page.param_ids[i]), values, false) != nullptr;
+                    check(litDial(i) != idle, "a dial is gray exactly when its control does nothing");
+                    ++(idle ? gray : live);
+                    reached[page.param_ids[i]] = true;
+                }
+            }
+        }
+    std::printf("  dials drawn gray %d, lit %d\n", gray, live);
+    // The other seven are the robots, the two sources and Hold.
+    for (clap_id id : {1, 2, 9, 30, 31, 35, 36})
+    {
+        check(!reached[id], "a control has one place");
+        reached[id] = true;
+    }
+    check(std::count(reached.begin(), reached.end(), true) == kParamCount, "the open panel reaches every parameter");
+    // Gray is a hint, not a lock: the encoder and the finger still set it up for later.
+    in.set(6, 1);
+    in.set(9, 0);
+    in.set(30, 3);
+    in.set(31, 1);
+    tap(tabX(Synth), tabs);
+    const double cutoff = in.value(15);
+    tap(dialX[2], dials, 0, 30);
+    check(in.value(15) < cutoff, "a grayed dial stays editable");
+    in.loadState(fresh);
+    tap(tabX(Play), tabs);
+
+    // Rising and falling sound in every engine and on every tab, painted incrementally.
+    for (int mode : {2, 4, 0, 1, 3, 5})
+        for (int t = 0; t < 6; ++t)
+        {
+            in.set(30, mode);
+            tap(tabX(t), tabs);
+            for (int frame = 0; frame < 4; ++frame)
+            {
+                Spec step;
+                step.frames = 256;
+                step.sig = [&](uint64_t i, int, int) {
+                    return float((frame % 3 == 0 ? 0.04 : 0.34) * std::sin((frame * 256 + i) * (0.027 + (frame + t) * 0.0061)));
+                };
+                render(in, step);
+                update("meter paints within its clip");
+                checkIncremental();
+            }
+        }
+    in.loadState(fresh);
+    update("back to the start");
+
+    // With the pads as the instrument, the keyboard shows them and offers nothing to press.
+    Instance played;
+    static_cast<const sixteen_plugin_audio_input_t*>(played.p->get_extension(played.p, SIXTEEN_EXT_AUDIO_INPUT))
+        ->set_source(played.p, SIXTEEN_INPUT_EXTERNAL);
+    played.set(30, 5);
+    played.activate();
+    played.screen->on_open(played.p, 780, 285);
+    const auto before = played.saveState();
+    for (int t : {Chord, Play})
+    {
+        played.screen->touch(played.p, SIXTEEN_TOUCH_DOWN, tabX(t), tabs);
+        for (int x : {white(3), shape(3), octaveUp})
+        {
+            played.screen->touch(played.p, SIXTEEN_TOUCH_DOWN, x, x == white(3) ? low : row);
+            played.screen->touch(played.p, SIXTEEN_TOUCH_UP, x, low);
         }
     }
+    check(played.saveState() == before, "the pads own the notes");
+    Surface live1(780, 285), live2(780, 285);
+    check(screenDirtyOk(played, live1, true, 1, n, rects), "live page");
+    pad.key = 60;
+    render(played, quiet, &pad.header);
+    check(screenDirtyOk(played, live1, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects) && n > 0, "a played pad shows");
+    check(screenDirtyOk(played, live2, true, 1, n, rects) && live1.px == live2.px, "live incremental paint");
+    writePpm(std::string(outDir) + "/screen-pads.ppm", live1);
+
     Surface small(480, 180);
     in.screen->on_open(in.p, small.w, small.h);
     check(screenDirtyOk(in, small, true, 1, n, rects), "compact panel respects stride and bounds");
+    const auto smallMatches = [&] {
+        Surface whole(480, 180);
+        return screenDirtyOk(in, whole, true, 1, n, rects) && whole.px == small.px;
+    };
+    const auto tapSmall = [&](int x, int y) {
+        check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, x * 480 / 780, y * 180 / 285) &&
+              in.screen->touch(in.p, SIXTEEN_TOUCH_UP, x * 480 / 780, y * 180 / 285) &&
+              screenDirtyOk(in, small, false, 1, n, rects) && n == 1, "compact tap and repaint");
+        check(smallMatches(), "compact incremental paint matches a full render");
+    };
+    tapSmall(tabX(Voice), tabs);
+    render(in, sc);
+    check(screenDirtyOk(in, small, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects) && n > 0 && smallMatches(), "compact meters");
+    tapSmall(names, plate);
+    tapSmall(cardX(3), cardY(3));
+    check(in.value(30) == 1, "compact line-up");
+    tapSmall(cardX(3), cardY(3));
     writePpm(std::string(outDir) + "/screen-compact.ppm", small);
-    check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, 298, 15) &&
-          in.screen->touch(in.p, SIXTEEN_TOUCH_UP, 298, 15) && in.value(30) == 1 &&
-          screenDirtyOk(in, small, false, 1, n, rects) && n == 1, "compact Future tab and repaint");
-    check(in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, 477, 95) &&
-          in.screen->touch(in.p, SIXTEEN_TOUCH_UP, 477, 95) &&
-          screenDirtyOk(in, small, false, 1, n, rects) && n == 1, "compact bank reaches right edge");
-    expectBank({30, 29, 31, 32, 33, 34, 35});
+    tapSmall(tabX(InOut), tabs);
+    expectBank(banks[InOut]);
     in.screen->on_close(in.p);
-
     check(remoteChanges > 12 && in.pages->count(in.p) == 6, "close restores six normal pages");
+    std::vector<bool> paged(kParamCount + 1);
+    for (uint32_t i = 0; i < 6; ++i)
+    {
+        clap_remote_controls_page_t page{};
+        check(in.pages->get(in.p, i, &page), "normal page");
+        for (clap_id id : page.param_ids)
+            if (id != CLAP_INVALID_ID)
+                paged[id] = true;
+    }
+    check(std::count(paged.begin(), paged.end(), true) == kParamCount, "the normal pages reach every parameter");
+
+    // Any size a host offers stays inside its canvas.
+    for (const auto& size : {std::pair{240, 90}, {320, 285}, {780, 90}, {96, 32}, {1280, 468}})
+    {
+        Instance odd;
+        Surface canvas(size.first, size.second);
+        odd.screen->on_open(odd.p, canvas.w, canvas.h);
+        for (int t = 0; t < 6; ++t)
+        {
+            odd.screen->touch(odd.p, SIXTEEN_TOUCH_DOWN, tabX(t) * canvas.w / 780, tabs * canvas.h / 285);
+            odd.screen->touch(odd.p, SIXTEEN_TOUCH_UP, tabX(t) * canvas.w / 780, tabs * canvas.h / 285);
+            check(screenDirtyOk(odd, canvas, t % 2 == 0, SIXTEEN_SCREEN_MAX_DIRTY, n, rects), "odd canvas sizes stay in bounds");
+        }
+        odd.screen->on_close(odd.p);
+    }
+
     // Version 1: a fresh forced render paints the whole 780 x 285 canvas and false means unchanged.
     Instance v1;
     v1.activate();
@@ -2514,26 +3126,44 @@ void testScreen()
     auto* screen = interrupted.screen;
     auto* plugin = interrupted.p;
     screen->on_open(plugin, 780, 285);
-    check(screen->touch(plugin, SIXTEEN_TOUCH_DOWN, 202, 72) &&
-          screen->touch(plugin, SIXTEEN_TOUCH_UP, 202, 72) &&
-          screen->touch(plugin, SIXTEEN_TOUCH_DOWN, 555, 205), "grab Retro response");
-    interrupted.set(30, 1);
-    check(screen->touch(plugin, SIXTEEN_TOUCH_MOVE, 650, 158) &&
-          interrupted.value(32) == 0 && interrupted.value(37) == 0, "model switch never writes new axes");
+    check(screen->touch(plugin, SIXTEEN_TOUCH_DOWN, 100, 80), "grab the face");
+    interrupted.set(30, 5);
+    const double tone = interrupted.value(20), moved = interrupted.value(3);
+    check(screen->touch(plugin, SIXTEEN_TOUCH_MOVE, 150, 60) &&
+          interrupted.value(20) == tone && interrupted.value(3) == moved, "engine switch never writes new axes");
     OutEvents ends;
     interrupted.params->flush(plugin, nullptr, &ends.list);
-    auto ended = [&](clap_id id) {
+    const auto ended = [&](clap_id id) {
         return std::count_if(ends.sigs.begin(), ends.sigs.end(), [id](const auto& event) {
             return event.type == CLAP_EVENT_PARAM_GESTURE_END && event.id == id;
         }) == 1;
     };
-    check(ended(7) && ended(8), "both pad gestures end on a bank change");
-    check(screen->touch(plugin, SIXTEEN_TOUCH_DOWN, 67, 72) &&
-          screen->touch(plugin, SIXTEEN_TOUCH_UP, 67, 72) &&
-          screen->touch(plugin, SIXTEEN_TOUCH_DOWN, 320, 205), "grab Future Width dial");
+    check(ended(3) && ended(5), "both face gestures end on a bank change");
+    interrupted.set(30, 1);
+    check(screen->touch(plugin, SIXTEEN_TOUCH_DOWN, dialX[2], dials), "grab Future Width dial");
     screen->on_close(plugin);
     interrupted.params->flush(plugin, nullptr, &ends.list);
     check(ended(32), "closing the screen ends the dial gesture");
+    // A chord drag brackets each note it moves, once.
+    for (auto [id, v] : {std::pair{30, 2}, {25, 49}, {26, 52}})
+        interrupted.set(id, v);
+    screen->on_open(plugin, 780, 285);
+    check(screen->touch(plugin, SIXTEEN_TOUCH_DOWN, white(0), low) && screen->touch(plugin, SIXTEEN_TOUCH_MOVE, white(1), low),
+          "slide a chord");
+    screen->on_close(plugin);
+    OutEvents chord;
+    interrupted.params->flush(plugin, nullptr, &chord.list);
+    for (clap_id id : {13, 25, 26, 27, 28})
+    {
+        const auto times = [&](uint16_t type) {
+            return std::count_if(chord.sigs.begin(), chord.sigs.end(),
+                                 [&](const auto& e) { return e.type == type && e.id == id; });
+        };
+        const int expected = id < 27 ? 1 : 0;
+        check(times(CLAP_EVENT_PARAM_GESTURE_BEGIN) == expected && times(CLAP_EVENT_PARAM_GESTURE_END) == expected,
+              "a chord drag brackets only the notes it moves");
+    }
+    check(interrupted.value(13) == 38 && interrupted.value(25) == 42 && interrupted.value(26) == 45, "the chord slid to D");
 }
 
 void testFormants()
@@ -3171,17 +3801,15 @@ void testLevels()
         }
         writeNorm("demo-3-presets", ml, mr);
     }
-    // Demo 4: "Intergalactic, planetary / planetary, intergalactic" through the VF-11 bank
-    // (internal saw and the eleven-channel bank), sung by
-    // Zilla's Moog simulation. The chant modulator syllabifies the words with plosive attacks and
-    // sibilant tails; the carrier note is held low and steady like the original's internal oscillator.
+    // Demo 4: a spoken chant through Intergalactic (internal saw and the eleven-channel bank). The chant modulator
+    // syllabifies the words with plosive attacks and sibilant tails; the carrier note is held low and steady.
     {
         const size_t chantFrames = 44100 * 9;
         const std::vector<float> chant = makeChant(chantFrames + 44100);
         Instance in;
         in.preset("classic-16");
-        in.set(30, 2); // MAM bank
-        in.set(13, 36); // carrier Note = C2 (low, steady, like the VF-11 internal VCO at rest)
+        in.set(30, 2); // Intergalactic
+        in.set(13, 36); // carrier Note = C2 (low, steady)
         in.set(15, 0.86);
         in.set(16, 0.18);
         in.activate();
@@ -3231,12 +3859,13 @@ int main(int argc, char** argv)
     testBlocks();
     testRouting();
     testVoicePitch();
-    testVocalist();
+    testDaft();
     testPitchBend();
     testFutureMode();
     testEnvelopeAndHold();
     testVoices();
     testSleep();
+    testControlState();
     testScreen();
     testFormants();
     testLevels();

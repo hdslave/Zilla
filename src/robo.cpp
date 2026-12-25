@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Robo uses only the modulator. Boss estimates a moving vocal tract and
-// excites it at the selected note. Lexicon recirculates the voice itself.
+// Robo uses only the modulator. Droid estimates a moving vocal tract and
+// excites it at the selected note. Lex recirculates the voice itself.
 #include "vocoder.h"
 
 #include <algorithm>

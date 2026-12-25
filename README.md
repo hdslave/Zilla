@@ -2,184 +2,224 @@
 
 Zilla is a playable vocal processor and track effect for the TORAIZ SP-16. It has four performance modes and 26 factory patches. Its plug-in ID, parameter IDs and presets are still those of the first release.
 
-## Play Vocalist
+## Play Daft
 
-![Vocalist in generator mode with the left line input selected](docs/vocalist.png)
+![The Daft robot singing a note held on a pad](docs/daft.png)
 
-**Live pads.** On a DriftOS build with `org.sixteen.audio-input/1`, set the track type to **PLUGIN**, choose **Zilla** and load **After Hours**. Connect a line-level voice, choose **Line L** or **Line R** in row two, then hold a pad in SCALE mode while singing. Play a melody or hold up to five different pitches. The sequencer and MIDI notes work too. Releasing the last key closes the output, including dry Mix. Keep a parallel THRU track muted to hear only Zilla.
+**Live pads.** On a DriftOS build with `org.sixteen.audio-input/1`, set the track type to **PLUGIN**, choose **Zilla** and load **After Hours**. Connect a line-level voice, open **IN/OUT** and choose **IN L** or **IN R** for the voice, then hold a pad in SCALE mode while singing. Play a melody or hold up to five different pitches. The sequencer and MIDI notes work too. Releasing the last key closes the output, including dry Mix. Keep a parallel THRU track muted to hear only Zilla.
 
-**Fixed pitch.** Insert Zilla in the device chain of a **THRU** track set to the matching LINE IN. Load **After Hours** and use **Note**, the selector or **Keys** to set the pitch. It starts on A3 and keeps playing between touches. Tap the pitch between the octave buttons for Keys. Add up to four harmony notes there. This also works on hosts that supply audio only to effects.
+**Fixed pitch.** Insert Zilla in the device chain of a **THRU** track set to the matching LINE IN. Load **After Hours** and use the keyboard on **PLAY**, **Note** or the selector to set the pitch. It starts on A3 and keeps playing between touches. Add up to four harmony notes on the **CHORD** page. This also works on hosts that supply audio only to effects.
 
 **Sound.** Start with **After Hours** for a centred solo voice. Sing one sustained line close to the mic, with little room echo, and play the melody in your vocal range. Glide starts at 20 ms. Turn it down for precise steps or up for a longer slide. Shift changes the vowel colour. Start at −0.9 st for a darker sound or return it to zero to keep the original vowel shape. Keep Mix fully wet to hear only the pitched line. Hold freezes a voiced sound so you can play it across the pads.
 
-The unpitched path is delayed by 16 ms at 44.1 kHz. Vowel timing varies with the input and played pitches, plus the host's audio path. Breath and consonants pass through once. Very wide intervals, a full mix or several people singing together can confuse pitch detection. See the [voicing notes](docs/voicing.md#vocalist--live-pitch-shifting) for the listening references.
+The unpitched path is delayed by 16 ms at 44.1 kHz. Vowel timing varies with the input and played pitches, plus the host's audio path. Breath and consonants pass through once. Very wide intervals, a full mix or several people singing together can confuse pitch detection. See the [voicing notes](docs/voicing.md#daft--live-pitch-shifting) for what to listen for.
 
-The live input connection is per instance. On a PLUGIN track, the PITCH strip and a MIDI wheel bend every played note. This applies to the built-in carriers in Classic 16, Future, MAM VF-11 and Moog 907, the pulse in Robo Boss and the harmonies in Vocalist. MIDI wheel range is ±2 semitones. Glide sets the time between notes. Pitch bend has its own short smoothing. In a track insert, use the stored keyboard to set the pitch. To use one track as the carrier and another as the modulator, see [Send Split](#use-a-different-track-as-the-modulator).
+The live input connection is per instance. On a PLUGIN track, the PITCH strip and a MIDI wheel bend every played note. This applies to the built-in carriers in Classic 16, Future, Intergalactic and Clockwork, the pulse in Droid and the harmonies in Daft. MIDI wheel range is ±2 semitones. Glide sets the time between notes. Pitch bend has its own short smoothing. In a track insert, use the stored keyboard to set the pitch. To use one track as the carrier and another as the modulator, see [Send Split](#use-a-different-track-as-the-modulator).
 
 ## Vocoders and robot voices
 
-![Retro with its rack and modular selectors](docs/screen.png)
+![The Intergalactic robot speaking, with its keyboard and six dials](docs/screen.png)
 
-The panel lights are amber for Retro, cyan for Future, orange for Robo and violet for Vocalist. Load **Short Circuit** to try the Robo delay. On XY Pads, move across the left pad to change the delay time and up to increase the return.
+Each of the nine voices is a robot of its own, and the whole panel wears its colours. Load **Short Circuit** to try the Robo delay. Slide across the robot's face to change the delay time and up to make the echoes ring longer.
 
-**Start on Retro.** Speak a few short words into VF11 Eleven. Tap Moog 907 and repeat them on a long vowel. All knob settings stay in place. Both reference patches use an A2 saw. Try **Orbital** for a tighter attack or **Modular Choir** to hear all five notes.
+**Start on Retro.** Speak a few short words into Eleven Bands. Tap ▶ under the robot for Clockwork and repeat them on a long vowel. All knob settings stay in place. Both reference patches use an A2 saw. Try **Orbital** for a tighter attack or **Modular Choir** to hear all five notes.
 
 | Mode | Character | Presets to try |
 | --- | --- | --- |
-| Retro · MAM VF-11 | A low saw, eleven bands and quick consonants | VF11 Eleven, Orbital |
-| Retro · Moog 907 | A ten-channel modular bank, octave reinforcement and long vowels | Clockwork, Modular Choir |
+| Retro · Intergalactic | A low saw, eleven bands and quick consonants | Eleven Bands, Orbital |
+| Retro · Clockwork | A ten-channel modular bank, octave reinforcement and long vowels | Clockwork, Modular Choir |
 | Future | A smooth 16-channel digital bank with stable pitch and stereo movement | Glass Choir, Crystal Choir, Night Express |
-| Robo · Boss | A monotone robot with independent pitch and formants | Boss Robot, Unit One |
-| Robo · Lexicon | A short delay that follows the natural rhythm and pitch of speech | Planet Rock, Short Circuit |
-| Vocalist | A live voice locked to the pitches you play | After Hours |
+| Robo · Droid | A monotone robot with independent pitch and formants | Fixed Robot, Unit One |
+| Robo · Lex | A short delay that follows the natural rhythm and pitch of speech | Planet Rock, Short Circuit |
+| Daft | A live voice locked to the pitches you play | After Hours |
 
-The [voice reference guide](docs/voicing.md) records the listening targets, sources, model choices and tests for future revisions. These are original interpretations of the instruments. The older Classic 16 sound still loads by preset or the Mode encoder.
+The [voice reference guide](docs/voicing.md) records the listening targets, model choices and tests for future revisions. The older Classic 16 sound is the third Retro model.
 
-## Knobs and XY Pads
+## The panel
 
-In the expanded DriftOS editor, **Knobs** puts a dial above each of the six Classic readouts. Turn the hardware encoder or drag its dial vertically. The starting point follows the current value. Dragging sideways keeps the same control.
+![All nine robots in the line-up](docs/lineup.png)
 
-The meter sits beside ZILLA on every page and expands into the Keys position when the keyboard is unavailable. On the expanded 780 × 285 screen, the seven bank buttons span the full row with a 108 × 47 touch area each.
+**The robot on the left is the voice you play.** Each voice has its own.
 
-**Live** follows the selected engine. The other six buttons recall the standard parameter banks listed below. **XY Pads** always uses the Live controls. The first two knobs move the left cursor, the next two move the right cursor. Move right to increase X and up to increase Y.
+- **Drag its face** like an XY pad. Its eyes follow your finger, and the plate below shows the two values as you move. Across is Shift and up is Sharp. Lex Planet and Lex Circuit move Delay and Return instead, and Daft moves Shift and Tone.
+- **◀ and ▶** go to the robot before or after. **Tap its name** to see all nine: one tap lets you hear a robot, a second tap or DONE goes back to playing it. Your notes and settings stay as they are.
+- **Its mouth** shows the voice in bands: eleven for Intergalactic, ten for Clockwork, sixteen for the others. When nothing comes in, it says what it is waiting for: NO VOICE, PLAY PADS or MIX IS 0.
+- **Its eyes** light up with a voice and close on Hold.
 
-| Voice | Left pad · knobs 1 and 2 | Right pad · knobs 3 and 4 | Knobs 5 and 6 |
-| --- | --- | --- | --- |
-| Retro and Classic 16 | Shift / Sharp | Attack / Release | Detail / Mix |
-| Future | Shift / Sharp | Width / Detail | Release / Mix |
-| Robo · Boss | Shift / Sharp | Note / Drive | Detail / Mix |
-| Robo · Lexicon | Delay / Return | Tone / Drive | Width / Mix |
-| Vocalist | Fine / Glide on pads, Note / Glide as an effect | Shift / Tone | Width / Mix |
+**Six pages** share the rest of the panel. Each has one picture you can touch, above six dials that sit over the six encoders.
 
-Try the right pad on Glass Choir. Slide right to spread the chord, then up to bring out consonants. In Boss, the same gesture raises the note and adds drive. In Lexicon, sweep the left pad horizontally to tune the delay and move up to extend its tail.
+| Page | The picture | Dials 1–6 |
+| --- | --- | --- |
+| **PLAY** | A keyboard with chord buttons. For the two Lex robots, the echoes | The ones you play most, see below |
+| **VOICE** | The voice filters, filled by what they let through. Drag the grip across from a giant to a tiny voice, and up from smooth to crisp words. Droid and Daft have no such filters, so theirs shows the last moments of your voice | Shift, Spread, Sharp, Detail, Tolerance, Gate |
+| **SPEECH** | How words fade in and out, with a grip for each, and the S and T sounds. BUZZ, BOTH and HISS choose a tone, a whisper or both | Attack, Release, Sibilance, Sib freq, Hiss/Buzz, Balance |
+| **SYNTH** | The three waves and the filter curve. Drag its grip for a dark or bright tone and a ringing edge | Wave, Fine, Cutoff, Resonance, Glide, Level |
+| **CHORD** | The keyboard with five numbered notes | Notes 1–5, Glide |
+| **IN/OUT** | Where the voice and the tone come from | Drive, Tone, Width, Gate, Gain, Mix |
 
-The selector steps through notes in the Vocalist effect, changes Lexicon Delay by 0.1 ms or moves Shift by a semitone elsewhere. Push it or tap **Hold** on the pad page to sustain. The bottom row keeps Mix available. Future puts Attack and Release here so you can shape the envelope while the right pad controls the stereo image.
+| Robot | Dials 1–6 on PLAY |
+| --- | --- |
+| Intergalactic, Clockwork, Classic 16 | Shift, Sharp, Attack, Release, Detail, Mix |
+| Crystal, Glass | Shift, Sharp, Width, Detail, Release, Mix |
+| Droid | Shift, Sharp, Note, Drive, Detail, Mix |
+| Lex Planet, Lex Circuit | Delay, Return, Tone, Drive, Width, Mix |
+| Daft | Note (Fine on pads), Glide, Shift, Tone, Width, Mix |
 
-The expanded editor offers one active bank to hosts that support CLAP remote-control updates. Closing it restores the original six pages. In DriftOS's compact device chain, the host reserves the last encoder for its slot mix. Expand Zilla for all six controls. Hosts without bank updates keep their own parameter mapping.
+**Turn an encoder or drag its dial up and down.** While it moves, the plate under the robot says in a few words what it does. A dial with separate lamps is a choice: tap it for the next one. A finger that lands on a grip picks it up without a jump. Shift, Tone, Fine and Balance catch softly at their middle.
+
+**HOLD** in the top row, or a push of the selector, sustains the sound. Turning the selector moves Shift by a semitone, Daft's note, or the Lex robots' Delay by 0.1 ms.
+
+The expanded editor offers one active bank to hosts that support CLAP remote-control updates. Closing it restores six normal pages. In DriftOS's compact device chain, the host reserves the last encoder for its slot mix. Expand Zilla for all six controls. Hosts without bank updates keep their own parameter mapping.
+
+### Lit and gray
+
+![The picture says why it sleeps, with a button that wakes it](docs/carrier.png)
+
+**A gray control does nothing right now.** The tag on it says why, for example NOT IN DROID, SYNTH IS OFF or HOLD IS ON. When a whole picture sleeps, it tells you the reason and offers a button that sets it right, such as TURN SYNTH ON, SET MIX TO 100% or RELEASE HOLD. A page's name turns gray when all six of its dials do nothing.
+
+You can still turn a gray control to prepare it. It keeps its value and lights up when a change of robot, source or Hold brings it back.
+
+| Engine | Controls it never uses |
+| --- | --- |
+| Classic 16 | Gate |
+| Intergalactic, Clockwork, Future | None |
+| Robo · Droid | Carrier, Notes 2–5, Wave, Cutoff, Resonance, Level, Spread, Tolerance, Hiss/Buzz, Balance |
+| Robo · Lex | Everything on VOICE, SPEECH, SYNTH and CHORD, and Carrier |
+| Daft | Everything on SPEECH, Carrier, Wave, Cutoff, Resonance, Level, Spread, Sharp, Tolerance, Detail |
+
+The model choices of the other engines (Robo, Future voice, Delay voice) and Lex's Delay and Return are left out of this table. These settings also turn controls gray:
+
+| Setting | What it puts to sleep |
+| --- | --- |
+| An outside carrier | The built-in synth: Notes, Wave, Fine, Cutoff, Resonance, Glide and Level, plus Tolerance in Future |
+| Hiss/Buzz on Buzz | Sibilance, Sib freq and Balance in Retro |
+| Hiss/Buzz on Hiss | The carrier, synth and Balance in Retro. Clockwork then passes only its high channel, so the VOICE page, Attack, Release and Hold sleep too |
+| Hiss/Buzz and Balance in Future | They work together. Balance needs Hiss+Buzz, and Hiss/Buzz needs Balance away from 0 |
+| Sibilance at 0% | Sib freq, except in Classic 16 |
+| Hold | Attack, Release and, by engine, Gate, Sharp, Detail, Mod src, Delay or Return |
+| Pads on a PLUGIN track | Note and Notes 2–5, because the pads play the pitch |
+| One note in Future | Tolerance, which spreads a chord |
+| Mix at 0% | Everything but Mix and the choice of engine |
 
 ## Glass and Crystal
 
-![Glass Choir with Width and Detail on the right pad](docs/future.png)
+![The Glass robot and its sixteen filters on the VOICE page](docs/future.png)
 
-Load **Glass Choir** for the bright, focused 0.3.1 voice. Load **Crystal Choir** for the softer octave, longer vowels and wider ensemble from 0.4.0. Both start on the same five-note chord. Tap GLASS or CRYSTAL in the second row to change the processing while keeping the notes, glide, width and other settings.
+Load **Glass Choir** for the bright, focused 0.3.1 voice. Load **Crystal Choir** for the softer octave, longer vowels and wider ensemble from 0.4.0. Both start on the same five-note chord. The two robots stand next to each other: ◀ and ▶ change the processing and keep the notes, glide, width and other settings.
 
-Move up the right pad in Future or turn knob 6 on the Chord page. Try 75%. It brings out the beginning of each vowel on the vocoders and softens the pulse and unpitched consonants in Boss. Crystal also gains a moving upper register. Both Lexicon voices bypass Detail. All factory presets load at zero to keep their original sound.
+Turn **Detail** on PLAY or VOICE. Try 75%. It brings out the beginning of each vowel on the vocoders and softens the pulse and unpitched consonants in Droid. Crystal also gains a moving upper register. Both Lex voices bypass Detail. All factory presets load at zero to keep their original sound.
 
 A project that saved parameter values in 0.4.0 loads with Crystal selected and Detail at zero. Older 35-control states have no voice tag. Select Glass and save again for a Future sound from 0.3.1. A host loading the factory key `glass-choir` recalls Glass. The new key is `crystal-choir`.
 
-## Play the carrier
+## Play the notes
 
-![Glass Choir with the first of its five notes selected](docs/keys.png)
+![A minor chord on the CHORD page](docs/keys.png)
 
-As an effect, tap **Keys** beside Zilla to open the full-width keyboard. Keep speaking to hear pitch changes. The keyboard holds the note after you lift your finger. With the internal carrier, knobs 1–5 tune the five notes and knob 6 chooses the waveform.
+**PLAY** has the keyboard for a tune. Touch a key or slide across them while you speak. The robot holds the note after you lift your finger. A pad or MIDI note you hold lights up here too.
 
-- The five cells above the keys represent Note and Notes 2–5. Tap a pitch or an empty **+** cell, then touch or slide across the keys. Only that voice changes. **Off** removes the selected extra voice.
-- Use the two **Oct** buttons to browse the keyboard without retuning. The first voice spans C1–C7. The extra voices reach C6. The Chord page also allows notes below C1.
-- Boss has one pulse pitch. Lexicon and external carriers have no internal keyboard. Tap **Back** to return to the previous view.
+- **SOLO, FIFTH, MINOR** and **MAJOR** build a chord on your note. While one of them is lit, the whole chord moves with the key you play. Notes above C6 fold down an octave. A chord you made by hand stays where you put it.
+- **OCT−** and **OCT+** move the keyboard without retuning.
+- **CHORD** sets each note by hand. Tap one of the five numbered notes, then a key. Tap the lit key of an added note again to remove it. The first note spans C1–C7. The others reach C6. The dials also allow notes below C1.
+- Droid plays one note. The Lex robots and an outside tone use none, and the keyboard says why.
 
-## Routing
+## Input routing
 
-Open **Routing** to see both channels. **Modulator** carries the voice, rhythm or other sound that shapes the effect. **Carrier** supplies the pitched sound. Tap either readout to choose its input. Knobs 1 and 2 also select these sources in Retro and Future. Cancel or press the selector to leave the picker.
-
-The checkmark identifies the selected source. The underlined **L** and **R** show which channels each option uses. Tap anywhere in the row to select it. Choose **Voice** to return to the internal synth.
-
-**Synth On** uses the internal voice. Tap it to switch off the oscillator and recall the last external carrier in this session. The initial external choice is In R. Tap **Synth Off** to return to your stored chord. Robo and Vocalist use only the modulator and remember the carrier setting for when you return.
-
-![Choose an external carrier or restore the internal voice](docs/carrier.png)
+The **IN/OUT** page shows both channels. **VOICE** (Mod src) is the voice, rhythm or other sound that shapes the effect. **TONE** (Carrier) is the pitched sound. Tap a source in either row. **SYNTH** is the built-in voice and brings back your stored chord. Robo and Daft use only the voice, so their TONE row is gray. They remember its setting for when you return.
 
 ### Use a different track as the modulator
 
 1. Put Zilla in a **SEND FX** slot. Choose Retro or Future. Send two tracks to that same slot.
 2. Pan the track you want as the modulator hard left. This could be a vocal sample, a drum loop or a THRU track. Pan the track carrying the chord or sustained tone hard right.
-3. Tap **Routing → Send Split**. Zilla uses In L for the modulator and In R for the carrier. This switches off the internal synth and leaves your patch settings and Mix intact.
-4. Tap **Wet Only** to set Zilla's Mix to 100%. Adjust the track faders for the dry signals and the sends for the effect. **Swap L/R** reverses the input assignments inside Zilla.
+3. Tap **IN/OUT → SPLIT L / R**. Zilla uses In L for the modulator and In R for the carrier. This switches off the internal synth and leaves your patch settings and Mix intact. Tap it again to put both back.
+4. Keep **Mix** at 100%. Adjust the track faders for the dry signals and the sends for the effect. **SWAP** reverses the input assignments inside Zilla.
 
-![Send Split showing both input channels and the pan instructions](docs/split.png)
+![Split showing both input channels and the pan instructions](docs/split.png)
 
-DriftOS takes its send after panning and before the track fader. Panning changes the dry stereo image too. Zilla sees the stereo bus and cannot read track numbers or move the mixer controls. The **Send Split** factory preset loads an entire patch. The **Send Split** button changes only the two sources.
+DriftOS takes its send after panning and before the track fader. Panning changes the dry stereo image too. Zilla sees the stereo bus and cannot read track numbers or move the mixer controls. The **Send Split** factory preset loads an entire patch. The **SPLIT L / R** button changes only the two sources.
 
-For a single mic with the built-in voice, insert Zilla on a THRU track, choose the matching line input and use **Synth On**. For two sources already wired left and right, use a stereo THRU track with **Send Split**. The Aux choices use the plug-in's second port on hosts that feed it. That port receives silence in DriftOS.
+For a single mic with the built-in voice, insert Zilla on a THRU track, choose the matching line input and set the carrier to **SYNTH**. For two sources already wired left and right, use a stereo THRU track with **SPLIT L / R**. **AUX** uses the plug-in's second port on hosts that feed it, and steps through both sides, left and right. That port receives silence in DriftOS, so the button is dim.
 
 ## Voices
 
-Choose Retro, Future, Robo or Vocalist in the top row. In the first three, the two voice buttons change the selected model in place. Returning to Retro recalls the last rack or modular selection during the session. The meter shows the bands in the current bank or recent peaks in Robo and Vocalist.
+The presets and the Mode parameter know the voices by their family. Retro has Intergalactic, Clockwork and Classic 16. Future has Crystal and Glass. Robo has Droid, Lex Planet and Lex Circuit. Daft stands alone. The mouth shows the bands in the current bank or recent peaks in Robo and Daft.
 
-![Lexicon with delay, feedback and output controls](docs/robo.png)
+![The Lex Circuit robot and its echoes](docs/robo.png)
 
-Lexicon replaces the Detail slider with a delay voice switch. Hold repeats one cycle. Changing the delay leaves the vocoder’s sibilance split and release time intact.
+Lex plays the delay from the face, or from the grip on the first echo. Hold repeats one cycle. Changing the delay leaves the vocoder’s sibilance split and release time intact.
 
-**Short Circuit** brings back the clearer speech and softer repeats from the 0.2.0 demo at 7.06 ms and 85.4% feedback. **Planet Rock** keeps its 0.3.0 sound at 6.8 ms and 89%. Tap **CIRCUIT** or **PLANET** beneath the XY pads to switch the feedback filter and voice balance while keeping your Delay and Return settings. Load a factory preset to recall its timing as well.
+**Short Circuit** brings back the clearer speech and softer repeats from the 0.2.0 demo at 7.06 ms and 85.4% feedback. **Planet Rock** keeps its 0.3.0 sound at 6.8 ms and 89%. Go from **LEX CIRCUIT** to **LEX PLANET** to switch the feedback filter and voice balance while keeping your Delay and Return settings. Load a factory preset to recall its timing as well.
 
 ## Controls
 
-Zilla has 37 automatable parameters across six pages. All 37 parameter IDs, factory keys and CLAP ID `com.hdslave.syllable` are unchanged. Since 0.4.6 the file is `Zilla.clap`. Existing 0.3.0 states retain their delay settings and default to the Planet voice. Reload **Short Circuit** from the factory bank to hear the restored version. Version 0.3.0 ignores the new voice setting.
+Zilla has 37 automatable parameters across six pages. While the panel is closed, the pages follow the panel's, plus one for the engine and its inputs. A few controls stand on two of them. All 37 parameter IDs, factory keys and CLAP ID `com.hdslave.syllable` are unchanged. Four voices and two presets have new names since 0.4.5, and projects that use them open as before. Since 0.4.6 the file is `Zilla.clap`. Existing 0.3.0 states retain their delay settings and default to the Planet voice. Reload **Short Circuit** from the factory bank to hear the restored version. Version 0.3.0 ignores the new voice setting.
 
-State version 2 imports version 1. Old states with fewer than 32 controls load with Width off. Old active Lexicon patches recover Delay and Return from the original split and release settings. Reassign old host automation of those two controls to IDs 33 and 34. Versions before 0.3.0 cannot read version 2 states.
+State version 2 imports version 1. Old states with fewer than 32 controls load with Width off. Old active Lex patches recover Delay and Return from the original split and release settings. Reassign old host automation of those two controls to IDs 33 and 34. Versions before 0.3.0 cannot read version 2 states.
 
-### Page 1 — Vocoder
+### Formant
 
 | # | Parameter | Range | Default | What it does |
 | --- | --- | --- | --- | --- |
-| 1 | Mod src | In L+R, In L, In R, Aux L+R, Aux L, Aux R | In L+R | Where the modulator comes from |
-| 2 | Carrier | Voice, In L+R, In L, In R, Aux L+R, Aux L, Aux R | Voice | Where the carrier comes from |
 | 3 | Shift | −12 .. +12 st | 0 | Moves the synthesis bands against the analysis bands: formant shift (positive: smaller, brighter voice; negative: deeper) |
 | 4 | Spread | 0 .. 100 % | 50 % | Stretches the spacing of channels around the lowest one. Centre it for the reference layout. |
-| 5 | Sharp | 0 .. 100 % | 50 % | Focuses the filters or sharpens the vocal tract resonances in Boss. |
-| 6 | Mix | 0 .. 100 % | 100 % | Dry/wet, linear; the host's own slot MIX still applies |
+| 5 | Sharp | 0 .. 100 % | 50 % | Focuses the filters or sharpens the vocal tract resonances in Droid. |
+| 37 | Detail | 0 .. 100 % | 0 % | Tracks changing speech bands and shapes the carrier. |
+| 22 | Tolerance | 0 .. 100 % | 12 % | Detunes extra notes. Sets Retro component variation and affects rack drift and modular octave beating. |
+| 29 | Gate | 0 .. 100 % | 18 % | Threshold on the digital banks, Droid and Daft. The Intergalactic gate closes without carrier bleed. |
 
-### Page 2 — Response
+### Speech
 
 | # | Parameter | Range | Default | What it does |
 | --- | --- | --- | --- | --- |
 | 7 | Attack | 1 .. 50 ms | 6.0 ms | Envelope follower attack (how fast a band opens) |
 | 8 | Release | 5 ms .. 1 s | about 17 ms | Nominal envelope release. The rack closes quickly and the modular vowel channels sustain longer. |
-| 9 | Hold | Off, On | Off | Sustains the last vowel or freezes the current band envelopes or delay, depending on the mode |
 | 10 | Sibilance | 0 .. 100 % | 25 % | Level of the DIRECT high channel (the Hiss level) |
-| 11 | Sib freq | 2 .. 12 kHz | 5.08 kHz | High-pass split of the DIRECT channel (5.08 kHz = Moog's crossover) |
+| 11 | Sib freq | 2 .. 12 kHz | 5.08 kHz | High-pass split of the DIRECT channel (5.08 kHz is where the Classic 16 bank ends) |
 | 23 | Hiss/Buzz | Buzz, Hiss+Buzz, Hiss | Hiss+Buzz | On Retro, select pitched output, blended articulation or unvoiced sound. The rack can substitute noise for the oscillator. |
+| 24 | Balance | −100 % Buzz .. +100 % Hiss | 0 (Balanced) | In Hiss+Buzz mode, tilts between the vocoded bands (left) and the DIRECT highs (right); read as `NN% Buzz`, `Balanced` or `NN% Hiss` |
 
-### Page 3 — Voice
+### Synth
 
 | # | Parameter | Range | Default | What it does |
 | --- | --- | --- | --- | --- |
 | 12 | Wave | Saw, Square, Triangle | Saw | Built-in carrier oscillator waveform |
-| 13 | Note | C1 .. C7 (MIDI 24 .. 96) | A2 (MIDI 45, 110 Hz) | Voice pitch or the fixed pitch of Boss and Vocalist. |
 | 14 | Fine | −50 .. +50 ct | 0 | Voice detune in cents |
 | 15 | Cutoff | 80 Hz .. 12 kHz | 5.95 kHz | Ladder low-pass cutoff (the resonant peak's frequency) |
 | 16 | Resonance | 0 .. 100 % | 18 % | Ladder feedback (never self-oscillates) |
 | 17 | Glide | 0 .. 500 ms | 25 ms | Time for a Note/Fine change to slide to the new pitch |
+| 18 | Level | −24 .. +12 dB | −9 dB | Built-in voice level into the vocoder |
 
-### Page 4 — Output
+### Notes
 
 | # | Parameter | Range | Default | What it does |
 | --- | --- | --- | --- | --- |
-| 18 | Level | −24 .. +12 dB | −9 dB | Built-in voice level into the vocoder |
+| 13 | Note | C1 .. C7 (MIDI 24 .. 96) | A2 (MIDI 45, 110 Hz) | Voice pitch or the fixed pitch of Droid and Daft. |
+| 25–28 | Note 2 – Note 5 | Off, C#0 .. C6 (MIDI 13 .. 84) | Off | Extra notes. They share the filter and glide time. Tolerance detunes them slightly. They also set harmony pitches in the Daft effect. |
+
+Glide stands here again. Played pad notes replace the stored pitches on a live PLUGIN track.
+
+### Output
+
+| # | Parameter | Range | Default | What it does |
+| --- | --- | --- | --- | --- |
 | 19 | Drive | 0 .. 100 % | 0 % | Rounds wet peaks. Also increases asymmetry in the built-in Retro oscillator path. |
 | 20 | Tone | −6 .. +6 dB (tilt) | 0 dB | Output tilt around 700 Hz: positive favours lows, negative favours highs |
+| 32 | Width | 0 .. 100 % | 0 % | Future spreads the upper channels across stereo. All modes preserve the mono sum. |
+| 9 | Hold | Off, On | Off | Sustains the last vowel or freezes the current band envelopes or delay, depending on the mode |
 | 21 | Gain | −24 .. +12 dB | 0 dB | Wet output gain (before Mix) |
-| 22 | Tolerance | 0 .. 100 % | 12 % | Detunes extra notes. Sets Retro component variation and affects rack drift and modular octave beating. |
-| 24 | Balance | −100 % Buzz .. +100 % Hiss | 0 (Balanced) | In Hiss+Buzz mode, tilts between the vocoded bands (left) and the DIRECT highs (right); read as `NN% Buzz`, `Balanced` or `NN% Hiss` |
+| 6 | Mix | 0 .. 100 % | 100 % | Dry/wet, linear; the host's own slot MIX still applies |
 
-### Page 5 — Chord
+### Engine
 
-IDs 25–28 set Notes 2–5. Zero switches a voice off. The oscillators share the filter and glide time. Tolerance also detunes the extra oscillators slightly. They also set harmony pitches in the Vocalist effect. Played pad notes replace the stored pitches on a live PLUGIN track.
-
-| ID | Parameter | Behavior |
+| # | Control | Use |
 | --- | --- | --- |
+| 30 | Mode | Classic 16 (0), Future (1), Intergalactic (2, default), Robo (3), Clockwork (4), Daft (5) |
+| 31 | Robo | Droid or Lex |
 | 36 | Future voice | Crystal (0, default) or Glass (1). Applies to Future only. |
-| 37 | Detail | 0–100%, default 0%. Tracks changing speech bands and shapes the carrier. Both Lexicon voices bypass it. |
-
-### Page 6 — Engine
-
-| ID | Control | Use |
-| --- | --- | --- |
-| 30 | Mode | Classic 16 (0), Future (1), MAM VF-11 (2, default), Robo (3), Moog 907 (4), Vocalist (5) |
-| 29 | Gate | Threshold on the digital banks, Boss and Vocalist. The MAM gate closes without carrier bleed. |
-| 31 | Robo | Boss or Lexicon |
-| 32 | Width | 0–100%. Future spreads the upper channels across stereo. All modes preserve the mono sum. |
-| 33 | Delay | Lexicon delay time, 4–22 ms. Default 6.8 ms. |
-| 34 | Return | Lexicon feedback, 48–92%. Default 89%. |
-| 35 | Delay voice | Planet or Circuit. Available on the Lexicon touch panel and in Engine slot 7 on hosts that expose it. |
+| 35 | Delay voice | Planet or Circuit. Applies to Lex only. |
+| 33 | Delay | Lex delay time, 4–22 ms. Default 6.8 ms. |
+| 34 | Return | Lex feedback, 48–92%. Default 89%. |
+| 1 | Mod src | In L+R (default), In L, In R, Aux L+R, Aux L, Aux R. Where the voice comes from. |
+| 2 | Carrier | Voice (the built-in synth, default), In L+R, In L, In R, Aux L+R, Aux L, Aux R. |
 
 See the [earlier engineering archive](docs/engineering-0.1.md) for the original Classic 16 work. The recordings in the repository's `docs/demo/` predate this version.
 
@@ -187,11 +227,11 @@ See the [earlier engineering archive](docs/engineering-0.1.md) for the original 
 
 Use an ARM package for the SP-16. From 0.4.6, unzip it on your computer and drag `Zilla.clap` and the `Zilla` folder, which holds the guide and licence notices, into the `Plugins` folder at the root of the stick. From an earlier package, copy only the `.clap` file into that folder: its own `Plugins` folder would replace yours on a Mac and delete your other plug-ins. The macOS build is a separate desktop CLAP bundle.
 
-**Zilla 0.4.6 replaces `Plugins/Syllable.clap`.** Delete that file if it is still there. With both files on the stick, a host that takes the first of two equal plug-ins in name order keeps loading the old one. Projects and presets are not affected, because hosts find the plug-in by its ID. The sound is that of the 0.4.5 Vocalist preview.
+**Zilla 0.4.6 replaces `Plugins/Syllable.clap`.** Delete that file if it is still there. With both files on the stick, a host that takes the first of two equal plug-ins in name order keeps loading the old one. Projects and presets are not affected, because hosts find the plug-in by its ID. The sound is that of the 0.4.5 preview.
 
 ## Build and test
 
-The dial and Barlow SemiBold glyph masks are built into the plug-in. Normal builds need no font installation or FreeType library. See [the optional generator](tools/panel_assets.cpp) for the input font checksum and rebuild instructions.
+The robots, the console and the Barlow and Audiowide lettering are built into the plug-in. Normal builds need no font, FreeType, Blender or Python. [The lettering generator](tools/panel_assets.cpp) gives the font checksums, and [the robots' script](tools/art/robots.py) says how to render and pack `art/panel.bin` again.
 
 Desktop (macOS or Linux), then the conformance kit's checker from a build of sp16plugins:
 
@@ -238,9 +278,29 @@ python3 tests/check-audio.py mac-arm64 build/zilla-bench build/Zilla.clap
 
 Each platform has 85 stereo references captured from the original 0.4.5 packages. The CLAP host hashes each float word outside the cost markers. The factory set covers the original 25 presets at both 0% and 75% Detail. Additional cases include `--cold` for the first active callback, `--sweep` for Shift and note changes seven frames into a block, and `--split=N` for unchanged Mix events N frames apart. The two platforms have separate reference columns because their filter sums use different arithmetic paths.
 
+### The robot panel
+
+This table compares the panel before the robots with the current one. It gives mean Cortex-A9 guest instructions per render in QEMU. The sound code is unchanged: all 85 stereo references match on both platforms.
+
+| Render | Before | Robots |
+| --- | ---: | ---: |
+| Nothing moves | 1,103 | 1,613 |
+| Speech, 30 times a second | 4,902 | 59,988 |
+| Speech on the VOICE page, whose filters move too | – | 546,346 |
+| Turn Attack | 213,362 | 531,317 |
+| Turn Shift, which also moves the eyes | 207,501 | 952,418 |
+| Drag the face | – | 1,217,267 |
+| Drag the grip on the VOICE page | – | 2,151,374 |
+| Change page | 3,063,814 | 3,253,469 |
+| Open the keyboard | 2,130,820 | 3,247,673 |
+| Open the line-up | – | 4,746,331 |
+| Change robot, which paints a new console | 3,062,841 | 11,147,270 |
+
+While the panel is open it keeps the console of the current robot in memory, about 0.9 MB. These counts are not SP-16 frame times. The panel has not run on an SP-16 yet.
+
 ### Earlier Zilla panel performance
 
-These results predate the Knobs, XY Pads and Routing views. The first Zilla ARM build was `28f16a318afc7fec940afd5c6192896c31e6c66c55f7b577364a0774f3b6922e`. Its optimized build was `0c00ea30f097d48df05dcfd13b8216ddfeef53745b05b8278696321b01da2248`. Both use the 0.4.5 sound. The optimized file is 4,064 bytes larger.
+These results predate the robot panel. The first Zilla ARM build was `28f16a318afc7fec940afd5c6192896c31e6c66c55f7b577364a0774f3b6922e`. Its optimized build was `0c00ea30f097d48df05dcfd13b8216ddfeef53745b05b8278696321b01da2248`. Both use the 0.4.5 sound. The optimized file is 4,064 bytes larger.
 
 That build introduced partial updates to meter segments and piano keys. Letter widths are calculated at compile time. On ARMv7, NEON handles groups of four pixels, with scalar handling at the clip boundary. Each audio callback selects the level calculation once for the whole bank.
 
@@ -269,10 +329,10 @@ All three builds use 25 factory presets, including both choir voicings and the o
 
 | Preset | Original | Pass 1 | Pass 2 | Saved vs pass 1 | Saved vs original |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| VF11 Eleven | 66,678 | 57,655 | 50,980 | 11.6% | 23.5% |
+| Eleven Bands | 66,678 | 57,655 | 50,980 | 11.6% | 23.5% |
 | Clockwork | 68,302 | 58,551 | 51,194 | 12.6% | 25.1% |
 | Future 16 | 91,062 | 80,330 | 71,292 | 11.2% | 21.7% |
-| Boss Robot | 39,525 | 36,118 | 32,954 | 8.8% | 16.6% |
+| Fixed Robot | 39,525 | 36,118 | 32,954 | 8.8% | 16.6% |
 | Planet Rock | 22,299 | 18,952 | 18,068 | 4.7% | 19.0% |
 | Orbital | 66,676 | 57,652 | 50,977 | 11.6% | 23.5% |
 | Modular Choir | 108,107 | 88,152 | 71,018 | 19.4% | 34.3% |
@@ -300,10 +360,10 @@ All three builds use 25 factory presets, including both choir voicings and the o
 
 | Preset | Original | Pass 1 | Pass 2 | Saved vs pass 1 | Saved vs original |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| VF11 Eleven | 69,402 | 60,427 | 52,468 | 13.2% | 24.4% |
+| Eleven Bands | 69,402 | 60,427 | 52,468 | 13.2% | 24.4% |
 | Clockwork | 70,698 | 60,987 | 52,510 | 13.9% | 25.7% |
 | Future 16 | 95,333 | 84,798 | 74,188 | 12.5% | 22.2% |
-| Boss Robot | 39,523 | 36,117 | 32,953 | 8.8% | 16.6% |
+| Fixed Robot | 39,523 | 36,117 | 32,953 | 8.8% | 16.6% |
 | Planet Rock | 22,299 | 18,952 | 18,068 | 4.7% | 19.0% |
 | Orbital | 69,396 | 60,421 | 52,461 | 13.2% | 24.4% |
 | Modular Choir | 110,491 | 90,576 | 72,320 | 20.2% | 34.5% |
@@ -347,8 +407,8 @@ The pairs below compare pass 1 with pass 2 using the same invocation, guest plug
 | Glass Choir 0% | short | 83,374 → 70,723 | 279 → 278 | 0 → 0 | 47 → 0 | 83,561 → 70,931 |
 | Modular Choir 75% | long | 90,584 → 72,298 | 277 → 271 | 0 → 0 | 25 → 0 | 90,602 → 72,428 |
 | Modular Choir 75% | short | 90,584 → 72,298 | 280 → 273 | 0 → 0 | 25 → 0 | 90,602 → 72,428 |
-| VF11 Eleven 0% | long | 57,646 → 50,966 | 239 → 234 | 0 → 0 | 0 → 0 | 57,709 → 51,071 |
-| VF11 Eleven 0% | short | 57,646 → 50,966 | 236 → 231 | 0 → 0 | 0 → 0 | 57,709 → 51,071 |
+| Eleven Bands 0% | long | 57,646 → 50,966 | 239 → 234 | 0 → 0 | 0 → 0 | 57,709 → 51,071 |
+| Eleven Bands 0% | short | 57,646 → 50,966 | 236 → 231 | 0 → 0 | 0 → 0 | 57,709 → 51,071 |
 
 | ARM binary | SHA-256 |
 | --- | --- |
