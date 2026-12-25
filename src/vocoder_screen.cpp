@@ -25,14 +25,17 @@ constexpr clap_id empty = CLAP_INVALID_ID;
 constexpr int kPanelW = art::kWidth, kPanelH = art::kHeight;
 
 // IDs 0..6 remain the pages of the closed editor. Play has one bank per engine, made of controls that engine uses.
-enum { FirstBank = 7, PlayRetro = FirstBank, PlayFuture, PlayDroid, PlayLex, PlayDaft, PlayPads, FirstSection };
+enum { FirstBank = 7, PlayRetro = FirstBank, PlayFuture, PlayDroid, PlayLex, PlayDaft, DaftPads, DroidPads, ChordPads, FirstSection };
 constexpr RemotePage bankOf[] = {
     {"Retro", {kShift, kSharp, kAttack, kRelease, kDetail, kMix, empty, empty}},
     {"Future", {kShift, kSharp, kWidth, kDetail, kRelease, kMix, empty, empty}},
     {"Droid", {kShift, kSharp, kNote, kDrive, kDetail, kMix, empty, empty}},
     {"Lex", {kDelay, kReturn, kTone, kDrive, kWidth, kMix, empty, empty}},
     {"Daft", {kNote, kGlide, kShift, kTone, kWidth, kMix, empty, empty}},
+    // While the pads play, the notes on these pages have nothing to do.
     {"Daft pads", {kFine, kGlide, kShift, kTone, kWidth, kMix, empty, empty}},
+    {"Droid pads", {kShift, kSharp, kFine, kDrive, kDetail, kMix, empty, empty}},
+    {"Chord pads", {kPadChord, kFine, kGlide, kWidth, kDrive, kMix, empty, empty}},
     {"Voice", {kShift, kSpread, kSharp, kDetail, kTolerance, kGate, empty, empty}},
     {"Speech", {kAttack, kRelease, kSibilance, kSibFreq, kHissMode, kBalance, empty, empty}},
     {"Synth", {kWave, kFine, kCutoff, kResonance, kGlide, kLevel, empty, empty}},
@@ -47,16 +50,17 @@ int playBank(Engine engine, bool live)
     switch (engine)
     {
     case Crystalline: return PlayFuture;
-    case Droid: return PlayDroid;
+    case Droid: return live ? DroidPads : PlayDroid;
     case Lex: return PlayLex;
-    case Daft: return live ? PlayPads : PlayDaft;
+    case Daft: return live ? DaftPads : PlayDaft;
     default: return PlayRetro;
     }
 }
 
 const RemotePage& bankFor(VocoderScreen::Section section, Engine engine, bool live, int* id = nullptr)
 {
-    const int i = section == VocoderScreen::Play ? playBank(engine, live) : FirstSection + section - 1;
+    const int i = section == VocoderScreen::Play ? playBank(engine, live) :
+                  section == VocoderScreen::Chord && live && engine != Lex ? ChordPads : FirstSection + section - 1;
     if (id)
         *id = i;
     return bankOf[i - FirstBank];
@@ -113,8 +117,11 @@ constexpr Rect kPad{26, 32, 154, 148}; // the part of the robot's window that sp
 constexpr Rect kKeyRow{217, 54, 548, 38}, kBed{219, 98, 544, 128};
 constexpr Rect octave(int side) { return {side ? 705 : 217, 54, 60, 38}; }
 constexpr Rect kBetween{283, 54, 416, 38};
-// While the pads play there is nothing to press: the keys fill the glass, and the pads lie over them.
-constexpr Rect kSleepingBed{219, 56, 544, 170}, kPads{425, 66, 132, 132};
+// While the pads play, PLAY has two XY pads over a row of buttons for the other hand, and CHORD what one pad plays.
+constexpr Rect kFields{217, 72, 548, 101}, kSounding{420, 55, 345, 14};
+Rect fieldAt(int side) { return ui::cell(kFields, side, 2, 6); }
+Rect throwKey(int i) { return ui::cell({217, 179, 548, 46}, i, 5, 6); }
+Rect chordPad(int i) { return ui::cell({217, 74 + 78 * (i / 4), 548, 73}, i % 4, 4, 6); }
 Rect chordKey(int i) { return ui::cell(kBetween, i, 4, 5); }
 Rect slotKey(int i) { return ui::cell(kBetween, i, 5, 5); }
 
@@ -229,8 +236,6 @@ Notice noticeFor(const char* reason, const char* absent = "")
         return {reason, "The robot whispers. It has no tone.", "ADD THE TONE", kHissMode, 1};
     if (is("HOLD IS ON"))
         return {reason, "The robot holds its last sound.", "RELEASE HOLD", kHold, 0};
-    if (is("PADS PLAY IT"))
-        return {"PLAY THE PADS", "They choose the notes.", nullptr, 0, 0};
     return {reason, absent, "CHOOSE ANOTHER ROBOT", 0, 0};
 }
 Rect noticeKey(Rect area)
@@ -248,14 +253,16 @@ Notice noticeOf(VocoderScreen::Section section, int side, const double* values, 
     case VocoderScreen::Play:
         if (engineOf(values) == Lex)
             return noticeFor(reason(kReturn));
-        return live ? Notice{} : noticeFor(reason(kNote));
+        return live ? noticeFor(values[paramIndex(kMix)] <= 0 ? "MIX IS 0%" : nullptr) : noticeFor(reason(kNote));
     case VocoderScreen::Voice: return noticeFor(reason(kShift), "This robot is an echo. It has no voice filters.");
     case VocoderScreen::Speech:
         if (!side)
             return noticeFor(reason(kAttack), "This robot follows your words by itself.");
         return noticeFor(reason(kHissMode) ? reason(kSibilance) : nullptr, "It has no hiss to set.");
     case VocoderScreen::Synth: return noticeFor(reason(kCutoff), "This robot has no synth to shape.");
-    case VocoderScreen::Chord: return live && exists(kNote, values) ? Notice{} : noticeFor(reason(kNote), "This robot is an echo. It sings no notes.");
+    case VocoderScreen::Chord:
+        return noticeFor(reason(live ? kPadChord : kNote), exists(kNote, values) ? "This robot sings one note at a time."
+                                                                                : "This robot is an echo. It sings no notes.");
     default: return noticeFor(values[paramIndex(kMix)] <= 0 ? "MIX IS 0%" : nullptr);
     }
 }
@@ -277,6 +284,52 @@ Axes faceAxes(const double* values)
     return engine == Lex ? Axes{kDelay, kReturn} : Axes{kShift, engine == Daft ? kTone : kSharp};
 }
 
+// What the two XY pads on PLAY move: controls that neither the robot's face nor the knobs of that page have.
+Axes fieldAxes(int side, const double* values, bool live)
+{
+    switch (engineOf(values))
+    {
+    case Droid: return side ? Axes{kGlide, kWidth} : Axes{kRelease, kTone};
+    case Daft: return side ? Axes{kGlide, kWidth} : Axes{kFine, kDrive};
+    default:
+        if (inactiveReason(kCutoff, values, live)) // no synth to play with
+            return side ? Axes{kTone, kDrive} : Axes{kSpread, kWidth};
+        return side ? Axes{kGlide, kDrive} : Axes{kCutoff, kResonance};
+    }
+}
+const char* directionOf(VocoderParam id, bool up)
+{
+    switch (id)
+    {
+    case kRelease: return "SHORT TO LONG";
+    case kTone: return up ? "WARMTH" : "BRIGHT TO WARM";
+    case kGlide: return "SLIDE TO THE NEXT PAD";
+    case kWidth: return "WIDTH";
+    case kFine: return "FLAT TO SHARP";
+    case kDrive: return "DIRT";
+    case kSpread: return "PACKED TO STRETCHED";
+    case kCutoff: return "DARK TO BRIGHT";
+    default: return "RINGING EDGE";
+    }
+}
+
+// The buttons below them act while a finger is down. The control then goes back to where it was.
+struct Throwing
+{
+    const char* name;
+    const char* text;
+    VocoderParam id;
+    double value;
+};
+constexpr int kThrows = 5;
+Throwing throwOf(int i, const double* values)
+{
+    constexpr Throwing all[] = {{"GIANT", "A giant, until you lift", kShift, -12}, {"TINY", "A tiny one, until you lift", kShift, 12},
+                                {"BLUR", "Blurred, until you lift", kRelease, .8}, {"FREEZE", "Frozen, until you lift", kHold, 1},
+                                {"HUMAN", "You, until you lift", kMix, 0}, {"SLIDE", "Notes slide, until you lift", kGlide, .6}};
+    return all[i == 2 && !exists(kRelease, values) ? 5 : i];
+}
+
 constexpr int kSilentFrames = 45; // about a second, so the robot does not speak up between words
 constexpr int kMovingFrames = 45;
 constexpr int kGazeSteps = 48;
@@ -290,7 +343,7 @@ constexpr const char* meaning[] = {
     "Adds warmth and dirt", "+ for more lows, - for highs", "How loud the robot is", "Perfect or loosely tuned", "Tone, whisper or both",
     "More tone or more whisper", "One more note", "One more note", "One more note", "One more note",
     "Shuts out quiet noise", "", "", "Spreads it left and right", "Time between echoes", "How long echoes ring", "", "",
-    "Clearer, livelier words", "", ""};
+    "Clearer, livelier words", "", "", "What one pad plays"};
 static_assert(sizeof meaning / sizeof *meaning == kParamCount);
 } // namespace
 
@@ -427,7 +480,15 @@ void VocoderScreen::endDrag()
         const uint32_t i = paramIndex(VocoderParam(id));
         v_.editFromScreen(i, v_.value(i), G::End);
     };
-    if (drag_ != Idle && drag_ != Button)
+    if (drag_ == Throw)
+    {
+        // Back to where it was, unless a knob, a preset or the host has moved it since.
+        const uint32_t i = paramIndex(VocoderParam(xParam_));
+        const ParamInfo& p = v_.param(i);
+        const double now = v_.value(i);
+        v_.editFromScreen(i, std::fabs(now - thrownTo_) < .01 * (p.max - p.min) ? startValue_ : now, G::End);
+    }
+    else if (drag_ != Idle && drag_ != Button)
     {
         if (xParam_)
             end(xParam_);
@@ -439,6 +500,7 @@ void VocoderScreen::endDrag()
     }
     drag_ = Idle;
     xParam_ = yParam_ = 0;
+    thrown_ = 0;
 }
 
 // ---- Drawing ------------------------------------------------------------------------------------------------------
@@ -542,6 +604,12 @@ VocoderScreen::Point VocoderScreen::gripOf(Drag drag, const double* values) cons
         return float((values[paramIndex(id)] - p.min) / (p.max - p.min));
     };
     const float back = float(values[paramIndex(kReturn)]);
+    if (drag == LeftField || drag == RightField)
+    {
+        const Rect r = ui::inset(fieldAt(drag == RightField), ui::kFieldEdge, ui::kFieldEdge);
+        const Axes axis = fieldAxes(drag == RightField, values, v_.liveInput());
+        return {r.x + r.w * at(axis.x), r.y + r.h * (1 - at(axis.y))};
+    }
     switch (drag)
     {
     case Echo: return {kEchoes.x + 8 + kEchoPerMs * float(values[paramIndex(kDelay)]), kEchoFoot - kEchoTall * back * back};
@@ -585,20 +653,80 @@ void VocoderScreen::drawStage(Canvas& c, const View& now) const
         ui::label(c, {kEchoes.x - 3, 71, 24, 9}, "YOU", 9, s.light);
         return grip(Echo);
     }
+    if (picture == Play && now.live)
+    {
+        for (int side = 0; side < 2; ++side)
+        {
+            const Rect r = fieldAt(side);
+            const Axes axis = fieldAxes(side, now.v, now.live);
+            const auto at = [&](VocoderParam id) {
+                const ParamInfo& p = v_.param(paramIndex(id));
+                return float((value(id) - p.min) / (p.max - p.min));
+            };
+            const auto from = [](VocoderParam id) { return id == kFine || id == kTone ? .5f : 0; };
+            const bool liveX = !reason(axis.x), liveY = !reason(axis.y);
+            ui::field(c, r, s, {at(axis.x), at(axis.y), from(axis.x), from(axis.y), liveX, liveY});
+            directions(c, s, r.x + 4, 57, directionOf(axis.x, false), directionOf(axis.y, true));
+            // The light of the grip stays under the glass of its own pad.
+            const Rect whole = c.clip();
+            c.setClip(whole.intersect(ui::inset(r, 2, 2)));
+            grip(side ? RightField : LeftField, liveX || liveY);
+            c.setClip(whole);
+        }
+        for (int i = 0; i < kThrows; ++i)
+        {
+            const Throwing t = throwOf(i, now.v);
+            ui::button(c, throwKey(i), s, t.name, now.thrown == i + 1, !reason(t.id));
+        }
+        return;
+    }
+    if (picture == Chord && now.live)
+    {
+        caption(c, s, kGlass.x + 4, 57, 200, "ONE PAD PLAYS");
+        if (now.held)
+        {
+            // The notes of the pad that was played last, as spreadKeys() has them.
+            char text[32], *end = text;
+            const auto add = [&](int note) {
+                units::noteName(note > 96 ? note - 12 : note, end, size_t(text + sizeof text - end));
+                end += std::strlen(end);
+                std::snprintf(end, size_t(text + sizeof text - end), " ");
+                end += std::strlen(end);
+            };
+            add(now.held);
+            for (int above : kPadChords[int(value(kPadChord))])
+                if (above && now.held + above != 108)
+                    add(now.held + above);
+            end[-1] = 0;
+            ui::label(c, {kSounding.x, 57, kSounding.w - 4, 11}, text, 11, s.light, 1);
+        }
+        for (int i = 0; i < kPadChordCount; ++i)
+        {
+            const Rect r = chordPad(i);
+            const bool on = int(value(kPadChord)) == i;
+            char name[16];
+            v_.param(paramIndex(kPadChord)).toText(i, name, sizeof name);
+            capitals(name);
+            ui::button(c, r, s, "", on);
+            ui::label(c, {r.x + 5, r.y + 9, r.w - 10, 13}, name, 13, on ? ui::black : s.text);
+            ui::chord(c, r.x + (r.w - ui::kChordWidth) / 2, r.y + 30, s, kPadChords[i]);
+        }
+        return;
+    }
     if (picture == Play || picture == Chord)
     {
-        const bool mono = engine == Droid, pads = now.live;
-        for (int side = 0; side < 2 && !pads; ++side)
+        const bool mono = engine == Droid;
+        for (int side = 0; side < 2; ++side)
             ui::button(c, octave(side), s, side ? "OCT +" : "OCT -", false);
-        if (mono && !pads)
+        if (mono)
             ui::title(c, kBetween, "DROID SINGS ONE NOTE", 13, s.quiet);
-        else if (picture == Play && !pads)
+        else if (picture == Play)
         {
             const int shape = chordShape(now.v);
             for (int i = 0; i < 4; ++i)
                 ui::button(c, chordKey(i), s, chordName[i], shape == i);
         }
-        else if (!pads)
+        else
             for (int i = 0; i < 5; ++i)
             {
                 char text[16], note[8] = "OFF";
@@ -610,7 +738,7 @@ void VocoderScreen::drawStage(Canvas& c, const View& now) const
         ui::Keyboard k{};
         std::fill_n(k.slotOf, ui::kKeys, int8_t(-1));
         k.selected = picture == Chord ? now.slot : 0;
-        for (int i = pads ? -1 : mono ? 0 : 4; i >= 0; --i)
+        for (int i = mono ? 0 : 4; i >= 0; --i)
         {
             const int at = int(value(notes[i])) - now.base;
             if (value(notes[i]) >= 13 && at >= 0 && at < ui::kKeys && (k.slotOf[at] < 0 || i == k.selected || k.slotOf[at] != k.selected))
@@ -619,12 +747,8 @@ void VocoderScreen::drawStage(Canvas& c, const View& now) const
         k.held = now.held ? now.held - now.base : -1;
         k.base = now.base;
         k.top = k.selected ? kTopHarmony : kTopRoot;
-        k.live = !pads;
         k.numbered = picture == Chord;
-        if (!pads)
-            return ui::piano(c, kBed, s, k);
-        ui::piano(c, kSleepingBed, s, k);
-        return ui::pads(c, kPads, s);
+        return ui::piano(c, kBed, s, k);
     }
     if (picture == Voice)
     {
@@ -878,6 +1002,12 @@ void VocoderScreen::draw(Canvas& c, const View& now) const
             std::snprintf(text, sizeof text, "%s", value(id) == 1 ? "BOTH" : value(id) ? "HISS" : "BUZZ");
         else if (id == kWave)
             std::snprintf(text, sizeof text, "%s", value(id) == 1 ? "SQR" : value(id) ? "TRI" : "SAW");
+        else if (id == kPadChord)
+        {
+            constexpr const char* brief[] = {"SOLO", "OCT", "5TH", "SUS4", "MIN", "MAJ", "MIN7", "MAJ7"};
+            static_assert(sizeof brief / sizeof *brief == kPadChordCount);
+            std::snprintf(text, sizeof text, "%s", brief[int(value(id))]);
+        }
         else if (id == kBalance && value(id) > -.005 && value(id) < .005)
             std::snprintf(text, sizeof text, "EVEN");
         char* gap = std::strchr(text, ' ');
@@ -885,6 +1015,8 @@ void VocoderScreen::draw(Canvas& c, const View& now) const
             *gap = 0;
         std::snprintf(l.number, sizeof l.number, "%s", text);
         std::snprintf(l.unit, sizeof l.unit, "%s", gap ? gap + 1 : "");
+        if (id == kPadChord)
+            l.name = "Chord";
         capitals(l.number);
         if (id == kBalance)
             capitals(l.unit);
@@ -902,9 +1034,15 @@ void VocoderScreen::draw(Canvas& c, const View& now) const
     if (within(ui::kPlate))
     {
         const Rect plate = ui::kPlate;
-        c.plate(plate, 9, ui::mix(s.deep, s.accent, now.moving[0] ? 200 : 60), s.deep);
+        c.plate(plate, 9, ui::mix(s.deep, s.accent, now.moving[0] || now.thrown ? 200 : 60), s.deep);
         c.plate(ui::inset(plate, 2, 2), 7, 0xff17191b, 0xff0b0c0e);
-        if (now.moving[0] && !now.moving[1])
+        if (now.thrown)
+        {
+            const Throwing t = throwOf(now.thrown - 1, now.v);
+            ui::label(c, {plate.x + 6, plate.y + 5, plate.w - 12, 15}, t.name, 13, s.light);
+            ui::label(c, {plate.x + 6, plate.y + 22, plate.w - 12, 11}, t.text, 11, s.quiet);
+        }
+        else if (now.moving[0] && !now.moving[1])
         {
             const auto l = look(now.moving[0]);
             char text[48];
@@ -1003,8 +1141,14 @@ uint32_t VocoderScreen::paint(Canvas& host, bool full, sixteen_screen_rect_t* di
         now.gaze[i] = uint8_t((now.v[paramIndex(id)] - p.min) / (p.max - p.min) * kGazeSteps + .5);
     }
     now.held = v_.heldNote();
+    now.thrown = thrown_;
+    // Your own voice would put the whole panel to sleep. It stays as it was while the finger is down.
+    if (thrown_ && xParam_ == kMix)
+        now.v[paramIndex(kMix)] = startValue_;
     // The plate explains what a finger holds, and for a moment what one of the six encoders just turned.
-    if (drag_ != Idle && drag_ != Button)
+    if (now.thrown || shown_.thrown)
+        movingFor_ = 0;
+    else if (drag_ != Idle && drag_ != Button)
     {
         moving_[0] = xParam_;
         moving_[1] = yParam_;
@@ -1088,7 +1232,7 @@ uint32_t VocoderScreen::paint(Canvas& host, bool full, sixteen_screen_rect_t* di
                 touch(true, ui::mouthBar(voice, first).unite(ui::mouthBar(voice, last)));
         }
         touch(now.moving[0] != shown_.moving[0] || now.moving[1] != shown_.moving[1] ||
-                  (now.moving[0] && restated(now.moving[0])) || (now.moving[1] && restated(now.moving[1])), ui::kPlate);
+                  (now.moving[0] && restated(now.moving[0])) || (now.moving[1] && restated(now.moving[1])) || now.thrown != shown_.thrown, ui::kPlate);
         for (int i = 0; i < SectionCount; ++i)
             touch((i == now.section) != (i == shown_.section) || usable(Section(i), now.v, now.live) != usable(Section(i), shown_.v, shown_.live), tabKey(i));
         touch(moved(kHold), kHoldKey);
@@ -1107,11 +1251,30 @@ uint32_t VocoderScreen::paint(Canvas& host, bool full, sixteen_screen_rect_t* di
                     touch(any({kDelay, kReturn}), kStage);
                     break;
                 }
+                if (now.live)
+                {
+                    for (int side = 0; side < 2; ++side)
+                    {
+                        const Axes axis = fieldAxes(side, now.v, now.live);
+                        touch(axis.x != fieldAxes(side, shown_.v, shown_.live).x, kStage); // the caption too
+                        touch(any({axis.x, axis.y}), fieldAt(side));
+                    }
+                    for (int i = 0; i < kThrows; ++i)
+                        touch((now.thrown == i + 1) != (shown_.thrown == i + 1) || any({throwOf(i, now.v).id}), throwKey(i));
+                    break;
+                }
                 [[fallthrough]];
             case Chord: {
+                if (now.live)
+                {
+                    touch(now.held != shown_.held || any({kPadChord}), kSounding);
+                    for (int i = 0; i < kPadChordCount; ++i)
+                        touch((int(now.v[kPadChord - 1]) == i) != (int(shown_.v[kPadChord - 1]) == i), chordPad(i));
+                    break;
+                }
                 const bool played = any({kNote, kNote2, kNote3, kNote4, kNote5}) || now.slot != shown_.slot;
-                touch(played && !now.live, kKeyRow);
-                touch(played || now.base != shown_.base || now.held != shown_.held, ui::inset(now.live ? kSleepingBed : kBed, -2, -2));
+                touch(played, kKeyRow);
+                touch(played || now.base != shown_.base || now.held != shown_.held, ui::inset(kBed, -2, -2));
                 break;
             }
             case Voice:
@@ -1262,12 +1425,14 @@ bool VocoderScreen::pressed(int x, int y, const double* values)
         return true;
     }
     const Engine engine = engineOf(values);
+    if (section_ == Chord && live)
+        return y < chordPad(0).y - 6 || set(kPadChord, std::clamp((x - 214) / 139, 0, 3) + (y >= chordPad(4).y - 2 ? 4 : 0));
+    if (section_ == Play && live)
+        return false;
     if (section_ == Chord || (section_ == Play && engine != Lex))
     {
         if (y >= kBed.y - 2)
             return false;
-        if (live)
-            return true;
         for (int i : {0, 1})
             if (x >= octave(i).x - 3 && x < octave(i).x + octave(i).w + 3)
             {
@@ -1387,10 +1552,23 @@ void VocoderScreen::grab(int x, int y, const double* values)
     case Play:
         if (engineOf(values) == Lex)
             return take(Echo, kDelay, kReturn);
+        if (v_.liveInput())
+        {
+            if (y < throwKey(0).y - 3)
+            {
+                const int side = x >= fieldAt(1).x - 3;
+                const Axes axis = fieldAxes(side, values, true);
+                return take(side ? RightField : LeftField, axis.x, axis.y);
+            }
+            thrown_ = uint8_t(1 + std::clamp((x - 214) / 111, 0, kThrows - 1));
+            const Throwing t = throwOf(thrown_ - 1, values);
+            take(Throw, t.id);
+            startValue_ = values[paramIndex(t.id)];
+            thrownTo_ = t.value;
+            return;
+        }
         [[fallthrough]];
     case Chord:
-        if (v_.liveInput())
-            return;
         if (const int key = ui::hitKey(kBed, std::clamp(x, kBed.x, kBed.x + kBed.w - 1), std::clamp(y, kBed.y, kBed.y + kBed.h - 1)); key >= 0)
         {
             const int slot = section_ == Chord ? slot_ : 0;
@@ -1471,6 +1649,16 @@ void VocoderScreen::drag(int tx, int ty, PluginBase::Gesture g)
     case Echo:
         edit(xParam_, (x - kEchoes.x - 8) / double(kEchoPerMs));
         return edit(yParam_, std::sqrt(std::max(0.f, (kEchoFoot - y) / kEchoTall)));
+    case LeftField:
+    case RightField: {
+        const Rect r = ui::inset(fieldAt(drag_ == RightField), ui::kFieldEdge, ui::kFieldEdge);
+        place(xParam_, double(x - r.x) / r.w);
+        return place(yParam_, 1 - double(y - r.y) / r.h);
+    }
+    case Throw:
+        if (g == G::Begin)
+            v_.editFromScreen(paramIndex(VocoderParam(xParam_)), thrownTo_, g);
+        return;
     case Formants:
         place(xParam_, (x - kBankLeft) / kBankSpan);
         return place(yParam_, 1 - (y - kBankTop) / kBankFall);
@@ -1531,6 +1719,8 @@ bool VocoderScreen::touch(int32_t phase, int32_t x, int32_t y)
     }
     if (phase == SIXTEEN_TOUCH_UP)
     {
+        if (drag_ == Throw)
+            endDrag();
         if (movingFor_ > 0)
             v_.screenChanged(); // the plate goes back to the robot's name
         drag_ = Idle;

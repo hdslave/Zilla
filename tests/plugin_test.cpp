@@ -813,12 +813,12 @@ void testMeta()
 {
     std::printf("-- metadata, parameters, state, presets\n");
     Instance in;
-    check(in.count() == 39, "39 parameters");
+    check(in.count() == 40, "40 parameters");
     for (uint32_t i = 0; i < in.count(); ++i)
     {
         clap_param_info_t info{};
         check(in.params->get_info(in.p, i, &info), "param info");
-        check(info.id == i + 1, "parameter ids are 1..39 in order");
+        check(info.id == i + 1, "parameter ids are 1..40 in order");
         check(info.max_value > info.min_value, "ranges");
         char text[64];
         check(in.params->value_to_text(in.p, info.id, info.default_value, text, sizeof text), "value text");
@@ -839,7 +839,7 @@ void testMeta()
         {"Voice", {3, 4, 5, 37, 22, 29, CLAP_INVALID_ID, CLAP_INVALID_ID}},
         {"Speech", {7, 8, 10, 11, 23, 24, CLAP_INVALID_ID, CLAP_INVALID_ID}},
         {"Synth", {12, 14, 15, 16, 17, 18, CLAP_INVALID_ID, CLAP_INVALID_ID}},
-        {"Chord", {13, 25, 26, 27, 28, 17, CLAP_INVALID_ID, CLAP_INVALID_ID}},
+        {"Chord", {13, 25, 26, 27, 28, 17, 40, CLAP_INVALID_ID}},
         {"In/Out", {19, 20, 32, 9, 21, 6, CLAP_INVALID_ID, CLAP_INVALID_ID}},
         {"Engine", {30, 31, 36, 35, 33, 34, 1, 2}},
         {"Tracks", {1, 38, 2, 39, CLAP_INVALID_ID, CLAP_INVALID_ID, CLAP_INVALID_ID, CLAP_INVALID_ID}}};
@@ -877,7 +877,7 @@ void testMeta()
     in.set(4, 0.5);
     in.set(9, 1.0);
     auto bytes = in.saveState();
-    check(bytes.size() == 471 && bytes[0] == 2, "state size");
+    check(bytes.size() == 483 && bytes[0] == 2, "state size");
     auto legacy = bytes;
     legacy.resize(375);
     legacy[0] = 1;
@@ -933,6 +933,12 @@ void testMeta()
     old.set(39, 6);
     old.loadState(trackless);
     check(old.saveState() == bytes, "37-control states use no track");
+    auto solo = bytes;
+    solo.resize(471);
+    solo[1] = 39;
+    old.set(40, 5);
+    old.loadState(solo);
+    check(old.saveState() == bytes, "in 39-control states a pad plays its own note");
     Instance b;
     b.loadState(bytes);
     check(b.saveState() == bytes, "state bytes stable");
@@ -1463,6 +1469,134 @@ void testPedal()
     const double ratio = level(again, 8, 64) / level(chord, 8, 64);
     std::printf("  a chord with a key played again: %.2f of its level\n", ratio);
     check(ratio > .9 && ratio < 1.1, "nor does it thin out the chord");
+}
+
+void testPadChord()
+{
+    std::printf("-- one pad plays a chord\n");
+    const auto talk = makeTalk(88200);
+    struct Pad
+    {
+        int key;
+        double bend = 0;
+    };
+    constexpr uint64_t settle = 22050, frames = 66150;
+    using Patch = std::vector<std::pair<clap_id, double>>;
+    const auto play = [&](const Patch& patch, int chord, const std::vector<Pad>& pads, std::vector<Event> events = {}, bool live = true) {
+        Instance project, in;
+        project.set(17, 0);
+        project.set(18, 0);
+        project.set(40, chord);
+        for (auto [id, v] : patch)
+            project.set(id, v);
+        in.loadState(project.saveState());
+        if (live)
+            static_cast<const sixteen_plugin_audio_input_t*>(in.p->get_extension(in.p, SIXTEEN_EXT_AUDIO_INPUT))->set_source(in.p, SIXTEEN_INPUT_EXTERNAL);
+        in.activate();
+        Spec s;
+        s.frames = 64;
+        s.sig = [](uint64_t, int, int) { return 0.f; };
+        for (const Pad& pad : pads)
+        {
+            const clap_event_note_t on{{sizeof on, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_ON, 0}, pad.key, 0, 0, int16_t(pad.key), 1};
+            render(in, s, &on.header);
+            const clap_event_note_expression_t bend{{sizeof bend, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_EXPRESSION, 0},
+                                                    CLAP_NOTE_EXPRESSION_TUNING, pad.key, 0, 0, int16_t(pad.key), pad.bend};
+            if (pad.bend)
+                render(in, s, &bend.header);
+        }
+        s.frames = frames;
+        s.sig = [&](uint64_t f, int, int) { return talk[(f + 41000) % talk.size()]; };
+        s.events = std::move(events);
+        return render(in, s);
+    };
+    const auto levelIn = [](const Run& r, double key, uint64_t from, uint64_t length) {
+        return goertzelHann(r.l, from, length, 440 * std::exp2((key - 69) / 12.));
+    };
+    const auto level = [&](const Run& r, double key) { return levelIn(r, key, settle, frames - settle); };
+    // The notes that sound within an octave of the pad. The harmonics of a chord stay out of the first octave.
+    const auto sounds = [&](const Run& r, int root, std::vector<int> notes, const char* what, double tuning = 0, int line = __builtin_LINE()) {
+        double least = 1e9, most = 0;
+        for (int i = 0; i < 12; ++i)
+        {
+            const bool in = std::count(notes.begin(), notes.end(), root + i);
+            double& side = in ? least : most;
+            side = in ? std::min(side, level(r, root + i + tuning)) : std::max(side, level(r, root + i + tuning));
+        }
+        if (least < 4 * most)
+            std::printf("  %s: a note of the chord at %.1e, another at %.1e\n", what, least, most);
+        check(least > 4 * most, what, line);
+    };
+    const Patch intergalactic{{30, 2}};
+    const struct { const char* name; std::vector<int> notes; } chords[] = {
+        {"Solo", {48}}, {"Octave", {48, 60}}, {"Fifth", {48, 55}}, {"Sus 4", {48, 53, 55}}, {"Minor", {48, 51, 55}},
+        {"Major", {48, 52, 55}}, {"Minor 7", {48, 51, 55, 58}}, {"Major 7", {48, 52, 55, 59}}};
+    Instance names;
+    for (int i = 0; i < 8; ++i)
+    {
+        char text[32];
+        check(names.params->value_to_text(names.p, 40, i, text, sizeof text) && !std::strcmp(text, chords[i].name), "the chord's name");
+        sounds(play(intergalactic, i, {{48}}), 48, chords[i].notes, chords[i].name);
+    }
+    const Run one = play(intergalactic, 1, {{48}}), solo = play(intergalactic, 0, {{48}});
+    const auto even = [&](const Run& r) { return level(r, 60) / level(r, 48); };
+    std::printf("  the second harmonic against the first: %.2f, with the octave %.2f\n", even(solo), even(one));
+    check(even(one) > 1.5 * even(solo), "an octave above the pad");
+    const struct { const char* name; Patch patch; } robots[] = {
+        {"Classic", {{30, 0}}}, {"Clockwork", {{30, 4}}}, {"Crystal", {{30, 1}}}, {"Glass", {{30, 1}, {36, 1}}}, {"Daft", {{30, 5}}}};
+    for (const auto& robot : robots)
+    {
+        const Run chord = play(robot.patch, 5, {{48}}), keys = play(robot.patch, 0, {{55}, {52}, {48}});
+        sounds(chord, 48, {48, 52, 55}, robot.name);
+        const double ratio = rmsOf(chord, settle, frames) / rmsOf(keys, settle, frames);
+        std::printf("  %s: %.2f of the level of three pads\n", robot.name, ratio);
+        check(ratio > .8 && ratio < 1.25, "one pad is as loud as three");
+    }
+    // The pad that was played last brings the chord. The others keep the voices that are left, and no note sounds twice.
+    sounds(play(intergalactic, 5, {{50}, {48}}), 48, {48, 50, 52, 55}, "a second pad adds its own note");
+    sounds(play(intergalactic, 7, {{49}, {51}, {48}}), 48, {48, 51, 52, 55, 59}, "the oldest pad makes way");
+    const Run twice = play(intergalactic, 5, {{52}, {48}}), once = play(intergalactic, 5, {{48}});
+    const double thin = level(twice, 48) / level(once, 48);
+    check(thin > .9 && thin < 1.1, "a pad inside the chord is no second voice");
+    // Above the highest note of the synth the chord folds down.
+    const Run high = play(intergalactic, 5, {{94}}), alone = play(intergalactic, 0, {{94}});
+    check(level(high, 86) > 10 * level(alone, 86) && level(high, 89) > 10 * level(alone, 89) && level(high, 98) < .2 * level(high, 86),
+          "a chord stays within the synth's notes");
+    // A bend belongs to its pad, and takes the chord with it.
+    sounds(play(intergalactic, 5, {{48, .5}}), 48, {48, 52, 55}, "the whole chord bends", .5);
+    const Run bent = play(intergalactic, 5, {{50, .5}, {48}});
+    check(level(bent, 50.5) > 4 * level(bent, 50) && level(bent, 52) > 4 * level(bent, 52.5), "but not with another pad's bend");
+    // The chord changes under a held pad.
+    const Run changed = play(intergalactic, 0, {{48}}, {{settle, 40, 4}});
+    check(levelIn(changed, 51, settle + 4410, 39690) > 10 * levelIn(changed, 51, 0, settle), "a new chord is heard at once");
+    // With Glide the chord slides to the next pad as one.
+    const auto slide = [&](double glide, int chord, double key) {
+        Instance in;
+        in.set(30, 2);
+        in.set(17, glide);
+        in.set(18, 0);
+        in.set(40, chord);
+        static_cast<const sixteen_plugin_audio_input_t*>(in.p->get_extension(in.p, SIXTEEN_EXT_AUDIO_INPUT))->set_source(in.p, SIXTEEN_INPUT_EXTERNAL);
+        in.activate();
+        Run r;
+        for (int pad : {48, 60})
+        {
+            const clap_event_note_t on{{sizeof on, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_ON, 0}, pad, 0, 0, int16_t(pad), 1};
+            Spec s;
+            s.frames = 22016;
+            s.sig = [&](uint64_t f, int, int) { return talk[(f + 41000) % talk.size()]; };
+            r = render(in, s, &on.header);
+        }
+        return levelIn(r, key, 0, 6000);
+    };
+    const double jump = slide(0, 2, 67), glide = slide(1, 2, 67);
+    std::printf("  the fifth of the next pad, at once: %.1e, with Glide %.1e\n", jump, glide);
+    check(glide < .25 * jump, "a chord slides with its pad");
+    // On any other track the keyboard's own chord is the one that counts.
+    check(play(intergalactic, 5, {{48}}, {}, false).l == play(intergalactic, 0, {{48}}, {}, false).l, "and needs a track that the pads play");
+    // Droid sings the pad's own note.
+    const Run droid = play({{30, 3}}, 5, {{48}}), plain = play({{30, 3}}, 0, {{48}});
+    check(droid.l == plain.l, "Droid has no chord");
 }
 
 void testPitchBend()
@@ -3274,8 +3408,8 @@ void testScreen()
             }
         }
     std::printf("  dials drawn gray %d, lit %d\n", gray, live);
-    // The other nine are the robots, the two sources with their tracks, and Hold.
-    for (clap_id id : {1, 2, 9, 30, 31, 35, 36, 38, 39})
+    // The other ten are the robots, the two sources with their tracks, Hold, and the chord of a pad.
+    for (clap_id id : {1, 2, 9, 30, 31, 35, 36, 38, 39, 40})
     {
         check(!reached[id], "a control has one place");
         reached[id] = true;
@@ -3314,32 +3448,6 @@ void testScreen()
     in.loadState(fresh);
     update("back to the start");
 
-    // With the pads as the instrument, the keyboard shows them and offers nothing to press.
-    Instance played;
-    static_cast<const sixteen_plugin_audio_input_t*>(played.p->get_extension(played.p, SIXTEEN_EXT_AUDIO_INPUT))
-        ->set_source(played.p, SIXTEEN_INPUT_EXTERNAL);
-    played.set(30, 5);
-    played.activate();
-    played.screen->on_open(played.p, 780, 285);
-    const auto before = played.saveState();
-    for (int t : {Chord, Play})
-    {
-        played.screen->touch(played.p, SIXTEEN_TOUCH_DOWN, tabX(t), tabs);
-        for (int x : {white(3), shape(3), octaveUp})
-        {
-            played.screen->touch(played.p, SIXTEEN_TOUCH_DOWN, x, x == white(3) ? low : row);
-            played.screen->touch(played.p, SIXTEEN_TOUCH_UP, x, low);
-        }
-    }
-    check(played.saveState() == before, "the pads own the notes");
-    Surface live1(780, 285), live2(780, 285);
-    check(screenDirtyOk(played, live1, true, 1, n, rects), "live page");
-    pad.key = 60;
-    render(played, quiet, &pad.header);
-    check(screenDirtyOk(played, live1, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects) && n > 0, "a played pad shows");
-    check(screenDirtyOk(played, live2, true, 1, n, rects) && live1.px == live2.px, "live incremental paint");
-    writePpm(std::string(outDir) + "/screen-pads.ppm", live1);
-
     Surface small(480, 180);
     in.screen->on_open(in.p, small.w, small.h);
     check(screenDirtyOk(in, small, true, 1, n, rects), "compact panel respects stride and bounds");
@@ -3376,27 +3484,198 @@ void testScreen()
     }
     check(std::count(paged.begin(), paged.end(), true) == kParamCount, "the normal pages reach every parameter");
 
-    // A picture of the pads lies over the keys they play: sixteen lit squares, and no words.
+
+    // While the pads play, the other hand has two XY pads, five buttons and a choice of chords.
     {
-        constexpr Rect pads{425, 66, 132, 132};
-        const auto isLit = [&](int x, int y) {
-            const uint32_t p = live1.px[size_t(y) * live1.stride + x];
-            return std::max({p >> 16 & 255, p >> 8 & 255, p & 255}) > 90;
+        struct Robot
+        {
+            const char* name;
+            std::vector<std::pair<clap_id, double>> patch;
+            clap_id axes[4]; // across and up on the left, across and up on the right
+            clap_id third;   // what the middle button moves, and how far
+            double to;
+            std::vector<unsigned> play, chord;
         };
-        int lit = 0, dark = 0;
-        for (int row = 0; row < 4; ++row)
-            for (int i = 0; i < 4; ++i)
+        const std::vector<unsigned> chordKnobs{40, 14, 17, 32, 19, 6}, retro{3, 5, 7, 8, 37, 6}, future{3, 5, 32, 37, 8, 6};
+        const Robot players[] = {
+            {"Classic", {{30, 0}}, {15, 16, 17, 19}, 8, .8, retro, chordKnobs},
+            {"Intergalactic", {{30, 2}}, {15, 16, 17, 19}, 8, .8, retro, chordKnobs},
+            {"Clockwork", {{30, 4}}, {15, 16, 17, 19}, 8, .8, retro, chordKnobs},
+            {"Crystal", {{30, 1}}, {15, 16, 17, 19}, 8, .8, future, chordKnobs},
+            {"Glass", {{30, 1}, {36, 1}}, {15, 16, 17, 19}, 8, .8, future, chordKnobs},
+            {"Droid", {{30, 3}}, {8, 20, 17, 32}, 8, .8, {3, 5, 14, 19, 37, 6}, {}},
+            {"Daft", {{30, 5}}, {14, 19, 17, 32}, 17, .6, {14, 17, 3, 20, 32, 6}, chordKnobs},
+            {"an outside tone", {{30, 2}, {2, 1}}, {4, 32, 20, 19}, 8, .8, retro, {}}};
+        for (const Robot& robot : players)
+        {
+            Instance on;
+            for (auto [id, v] : robot.patch)
+                on.set(id, v);
+            static_cast<const sixteen_plugin_audio_input_t*>(on.p->get_extension(on.p, SIXTEEN_EXT_AUDIO_INPUT))->set_source(on.p, SIXTEEN_INPUT_EXTERNAL);
+            on.activate();
+            on.screen->on_open(on.p, 780, 285);
+            Surface part(780, 285), whole(780, 285);
+            check(screenDirtyOk(on, part, true, 1, n, rects), "a page for the pads");
+            const auto paints = [&](int line) {
+                check(screenDirtyOk(on, part, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects), "a pad page repaints within its clip", line);
+                check(screenDirtyOk(on, whole, true, 1, n, rects) && whole.px == part.px, "and as a full render does", line);
+            };
+            const auto finger = [&](int32_t phase, int x, int y, int line = __builtin_LINE()) {
+                check(on.screen->touch(on.p, phase, x, y), "a finger on the pad page", line);
+                paints(line);
+            };
+            const auto range = [&](clap_id id) {
+                clap_param_info_t p{};
+                on.params->get_info(on.p, id - 1, &p);
+                return std::pair{p.min_value, p.max_value};
+            };
+            const auto lights = [&](std::vector<unsigned> ids, int line = __builtin_LINE()) {
+                double values[kParamCount];
+                for (uint32_t i = 0; i < kParamCount; ++i)
+                    values[i] = on.value(i + 1);
+                clap_remote_controls_page_t page{};
+                check(on.pages->get(on.p, 0, &page) && std::equal(ids.begin(), ids.end(), page.param_ids), robot.name, line);
+                for (unsigned id : ids)
+                    check(!inactiveReason(VocoderParam(id), values, true), "every knob beside the pads does something", line);
+                return page;
+            };
+            const auto page = lights(robot.play);
+            // Each corner of a field is an end of both its controls, and what they were is what the grip shows.
+            for (int side = 0; side < 2; ++side)
             {
-                const int x = pads.x + 23 + 30 * i, y = pads.y + 23 + 30 * row;
-                lit += isLit(x, y);
-                dark += (i == 3 || !isLit(x + 14, y)) && (row == 3 || !isLit(x, y + 14));
+                const clap_id across = robot.axes[2 * side], up = robot.axes[2 * side + 1];
+                const int left = side ? 494 : 217;
+                check(!std::count(page.param_ids, page.param_ids + 6, across) || across == 17 || across == 14, "a field has controls of its own");
+                finger(SIXTEEN_TOUCH_DOWN, left + 268, 75);
+                check(on.value(across) == range(across).second && on.value(up) == range(up).second, "up and to the right is all of it");
+                finger(SIXTEEN_TOUCH_MOVE, left + 2, 170);
+                check(on.value(across) == range(across).first && on.value(up) == range(up).first, "down and to the left is none");
+                finger(SIXTEEN_TOUCH_MOVE, left + 100, 110);
+                const double x = on.value(across), y = on.value(up);
+                finger(SIXTEEN_TOUCH_UP, left + 100, 110);
+                check(on.value(across) == x && on.value(up) == y, "it stays where the finger leaves it");
+                finger(SIXTEEN_TOUCH_DOWN, left + 112, 121);
+                check(on.value(across) == x && on.value(up) == y, "a finger that lands on the grip picks it up");
+                finger(SIXTEEN_TOUCH_UP, left + 112, 121);
+                check(on.value(across) == x && on.value(up) == y, "and moves nothing");
             }
-        check(lit == 16 && dark == 16, "the sleeping keys carry a picture of sixteen pads");
-        const auto coloured = [&](int x, int y) {
-            const uint32_t p = live1.px[size_t(y) * live1.stride + x], r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255;
-            return std::max({r, g, b}) > std::min({r, g, b}) + 50;
-        };
-        check(coloured(white(14), 210) && !coloured(white(13), 210), "and a played key still lights beside them");
+            OutEvents out;
+            on.params->flush(on.p, nullptr, &out.list);
+            for (int i = 0; i < 200; ++i)
+                paints(__LINE__); // the plate goes back to the robot's name
+            const std::pair<clap_id, double> thrown[] = {{3, -12}, {3, 12}, {robot.third, robot.to}, {9, 1}, {6, 0}};
+            for (int i = 0; i < 5; ++i)
+            {
+                const auto [id, to] = thrown[i];
+                const int x = 270 + 111 * i;
+                const auto before = on.saveState();
+                const auto resting = part.px;
+                const double was = on.value(id);
+                out.sigs.clear();
+                finger(SIXTEEN_TOUCH_DOWN, x, 200);
+                check(on.value(id) == to && part.px != resting, "a button acts at once");
+                bool still = true;
+                for (int y = 72; y < 173 && still && id == 6; ++y)
+                    still = std::equal(&part.px[size_t(y) * part.stride + 217], &part.px[size_t(y) * part.stride + 765], &resting[size_t(y) * part.stride + 217]);
+                check(still, "your own voice puts no part of the page to sleep");
+                finger(SIXTEEN_TOUCH_MOVE, x + 60, 120);
+                check(on.value(id) == to, "and for as long as the finger stays, wherever it slides");
+                finger(SIXTEEN_TOUCH_UP, x + 60, 120);
+                check(on.saveState() == before && part.px == resting, "and then everything is as it was");
+                on.params->flush(on.p, nullptr, &out.list);
+                check(out.sigs.size() == 4 && out.sigs[0].type == CLAP_EVENT_PARAM_GESTURE_BEGIN && out.sigs[1].value == to &&
+                      out.sigs[2].value == was && out.sigs[3].type == CLAP_EVENT_PARAM_GESTURE_END &&
+                      std::all_of(out.sigs.begin(), out.sigs.end(), [&, id = id](const auto& e) { return e.id == id; }),
+                      "the host hears one gesture, there and back");
+                // A lift that never comes.
+                finger(SIXTEEN_TOUCH_DOWN, x, 200);
+                finger(SIXTEEN_TOUCH_DOWN, tabX(Play), tabs);
+                check(on.saveState() == before, "another touch lets go of the button");
+                finger(SIXTEEN_TOUCH_UP, tabX(Play), tabs);
+                finger(SIXTEEN_TOUCH_DOWN, x, 200);
+                on.screen->on_close(on.p);
+                check(on.saveState() == before, "and so does closing the panel");
+                on.screen->on_open(on.p, 780, 285);
+                check(screenDirtyOk(on, part, true, 1, n, rects) && part.px == resting, "which opens again as it was");
+                on.params->flush(on.p, nullptr, &out.list);
+            }
+            finger(SIXTEEN_TOUCH_DOWN, 270, 200);
+            on.set(3, 5);
+            finger(SIXTEEN_TOUCH_UP, 270, 200);
+            check(on.value(3) == 5, "a control that something else has moved stays there");
+            on.set(6, 0);
+            paints(__LINE__);
+            finger(SIXTEEN_TOUCH_DOWN, fixX, fixY);
+            finger(SIXTEEN_TOUCH_UP, fixX, fixY);
+            check(on.value(6) == 1, "without the robot in the mix the page offers to bring it in");
+
+            // Without its synth a vocoder gives the fields other controls, and their captions follow.
+            const auto named = part.px;
+            const double tone = on.value(2);
+            on.set(2, tone ? 0 : 1);
+            paints(__LINE__);
+            const int caption = 60 * part.stride;
+            check(std::equal(&part.px[caption + 230], &part.px[caption + 480], &named[caption + 230]) == (on.value(30) == 3 || on.value(30) == 5),
+                  "a caption names what its field moves");
+            on.set(2, tone);
+            paints(__LINE__);
+            // CHORD: what one pad plays.
+            finger(SIXTEEN_TOUCH_DOWN, tabX(Chord), tabs);
+            finger(SIXTEEN_TOUCH_UP, tabX(Chord), tabs);
+            if (robot.chord.empty())
+            {
+                const auto fix = on.value(2) ? 0 : 1; // the tone comes back, or the robots to choose from
+                const auto asleep = part.px;
+                finger(SIXTEEN_TOUCH_DOWN, fixX, fixY);
+                finger(SIXTEEN_TOUCH_UP, fixX, fixY);
+                check(on.value(40) == 0 && part.px != asleep && (fix || on.value(2) == 0), "a page that does nothing says so, and how to wake it");
+                continue;
+            }
+            lights(robot.chord);
+            for (int i = 7; i >= 0; --i)
+            {
+                finger(SIXTEEN_TOUCH_DOWN, 283 + 139 * (i % 4), i < 4 ? 105 : 190);
+                finger(SIXTEEN_TOUCH_UP, 283 + 139 * (i % 4), i < 4 ? 105 : 190);
+                check(on.value(40) == i, "a button for each chord");
+                finger(SIXTEEN_TOUCH_DOWN, 300, 60);
+                finger(SIXTEEN_TOUCH_UP, 300, 60);
+                check(on.value(40) == i, "and none above them");
+            }
+            const auto quiet = part.px;
+            const clap_event_note_t pad{{sizeof pad, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_ON, 0}, 1, 0, 0, 48, 1};
+            Spec none;
+            none.frames = 64;
+            none.sig = [](uint64_t, int, int) { return 0.f; };
+            render(on, none, &pad.header);
+            paints(__LINE__);
+            const auto lit = [&](const std::vector<uint32_t>& px) {
+                int found = 0;
+                for (int y = 55; y < 69; ++y)
+                    for (int x = 420; x < 765; ++x)
+                        found += bright(px[size_t(y) * part.stride + x]);
+                return found;
+            };
+            const int single = lit(part.px);
+            check(lit(quiet) == 0 && single > 5, "the page names the note of a held pad");
+            on.set(40, 7);
+            paints(__LINE__);
+            check(lit(part.px) > 2 * single, "and those of its chord");
+        }
+        // Lex has no notes. Its page for the echoes stays with the pads as it is without them.
+        Instance echo[2];
+        Surface page[2]{{780, 285}, {780, 285}};
+        for (int i = 0; i < 2; ++i)
+        {
+            echo[i].set(30, 3);
+            echo[i].set(31, 1);
+            if (i)
+                static_cast<const sixteen_plugin_audio_input_t*>(echo[i].p->get_extension(echo[i].p, SIXTEEN_EXT_AUDIO_INPUT))
+                    ->set_source(echo[i].p, SIXTEEN_INPUT_EXTERNAL);
+            echo[i].activate();
+            echo[i].screen->on_open(echo[i].p, 780, 285);
+            check(screenDirtyOk(echo[i], page[i], true, 1, n, rects), "the echoes' page");
+        }
+        check(page[0].px == page[1].px, "the echoes are played as ever");
     }
 
     // The track picker, on track 1 of a host with sixteen.
@@ -3472,15 +3751,21 @@ void testScreen()
 
     // Any size a host offers stays inside its canvas.
     for (const auto& size : {std::pair{240, 90}, {320, 285}, {780, 90}, {96, 32}, {1280, 468}})
+    for (bool pads : {false, true})
     {
         Instance odd;
         Surface canvas(size.first, size.second);
+        if (pads)
+            static_cast<const sixteen_plugin_audio_input_t*>(odd.p->get_extension(odd.p, SIXTEEN_EXT_AUDIO_INPUT))->set_source(odd.p, SIXTEEN_INPUT_EXTERNAL);
         odd.screen->on_open(odd.p, canvas.w, canvas.h);
         for (int t = 0; t < 6; ++t)
         {
             odd.screen->touch(odd.p, SIXTEEN_TOUCH_DOWN, tabX(t) * canvas.w / 780, tabs * canvas.h / 285);
             odd.screen->touch(odd.p, SIXTEEN_TOUCH_UP, tabX(t) * canvas.w / 780, tabs * canvas.h / 285);
             check(screenDirtyOk(odd, canvas, t % 2 == 0, SIXTEEN_SCREEN_MAX_DIRTY, n, rects), "odd canvas sizes stay in bounds");
+            odd.screen->touch(odd.p, SIXTEEN_TOUCH_DOWN, 400 * canvas.w / 780, 130 * canvas.h / 285);
+            odd.screen->touch(odd.p, SIXTEEN_TOUCH_UP, 400 * canvas.w / 780, 130 * canvas.h / 285);
+            check(screenDirtyOk(odd, canvas, false, SIXTEEN_SCREEN_MAX_DIRTY, n, rects), "nor does what a finger moves there");
         }
         odd.screen->on_close(odd.p);
     }
@@ -4248,6 +4533,7 @@ int main(int argc, char** argv)
     testVoicePitch();
     testDaft();
     testPedal();
+    testPadChord();
     testPitchBend();
     testFutureMode();
     testEnvelopeAndHold();

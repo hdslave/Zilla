@@ -28,7 +28,7 @@ template <class... Ids> constexpr uint64_t set(Ids... ids)
     return (... | (uint64_t(1) << ids));
 }
 constexpr uint64_t chord = set(kNote2, kNote3, kNote4, kNote5);
-constexpr uint64_t synth = chord | set(kWave, kNote, kFine, kCutoff, kResonance, kGlide, kLevel);
+constexpr uint64_t synth = chord | set(kPadChord, kWave, kNote, kFine, kCutoff, kResonance, kGlide, kLevel);
 constexpr uint64_t comb = set(kDelay, kReturn, kDelayVoice);
 constexpr uint64_t consonants = set(kSibilance, kSibFreq, kHissMode, kBalance);
 
@@ -37,7 +37,7 @@ constexpr uint64_t unused[EngineCount] = {
     comb | set(kGate, kRoboStyle, kFutureVoice),
     comb | set(kRoboStyle),
     comb | set(kRoboStyle, kFutureVoice),
-    comb | chord | set(kCarSrc, kSpread, kWave, kCutoff, kResonance, kLevel, kTolerance, kHissMode, kBalance, kFutureVoice),
+    comb | chord | set(kPadChord, kCarSrc, kSpread, kWave, kCutoff, kResonance, kLevel, kTolerance, kHissMode, kBalance, kFutureVoice),
     comb | set(kRoboStyle, kFutureVoice),
     comb | consonants | set(kCarSrc, kSpread, kSharp, kAttack, kRelease, kWave, kCutoff, kResonance, kLevel, kTolerance,
                             kRoboStyle, kFutureVoice, kDetail),
@@ -102,6 +102,8 @@ inline const char* inactiveReason(VocoderParam id, const double* values, bool li
         return "HOLD IS ON";
     if (liveInput && in(chord | set(kNote)))
         return "PADS PLAY IT";
+    if (id == kPadChord && !liveInput)
+        return "NEEDS THE PADS";
     if (engine == Crystalline && id == kTolerance && !liveInput)
     {
         bool harmony = false;

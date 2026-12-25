@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Two octaves of keys. Drawing and hit testing share the same geometry.
+// What the notes are played with. Two octaves of keys, whose drawing and hit testing share the same geometry, and what
+// takes their place while the pads play.
 #include "panel_art.h"
 
 #include <algorithm>
@@ -54,7 +55,7 @@ void piano(Canvas& c, Rect bed, const Skin& s, const Keyboard& k)
                 continue;
             const Rect r = pianoKey(bed, i);
             const int slot = k.slotOf[i];
-            const bool held = i == k.held, lit = held || (slot >= 0 && k.live), off = !k.live || k.base + i > k.top;
+            const bool held = i == k.held, lit = held || slot >= 0, off = k.base + i > k.top;
             Ink top, foot;
             if (lit)
             {
@@ -73,7 +74,7 @@ void piano(Canvas& c, Rect bed, const Skin& s, const Keyboard& k)
             const Rect tag{r.x + 1, r.y + r.h - 18, r.w - 2, 13};
             const Ink print = lit ? black : off ? 0xff24272a : 0xff55585a;
             char text[4];
-            if (slot >= 0 && k.numbered && k.live)
+            if (slot >= 0 && k.numbered)
             {
                 std::snprintf(text, sizeof text, "%d", slot + 1);
                 label(c, sharp ? Rect{tag.x, tag.y - 6, tag.w, tag.h} : tag, text, 13, black);
@@ -87,18 +88,40 @@ void piano(Canvas& c, Rect bed, const Skin& s, const Keyboard& k)
         }
 }
 
-void pads(Canvas& c, Rect r, const Skin& s)
+void chord(Canvas& c, int x, int y, const Skin& s, const int8_t (&above)[3])
 {
-    c.plate(r, 10, black, black, 190);
-    const Rect bed = inset(r, 8, 8);
-    for (int row = 0; row < 4; ++row)
-        for (int i = 0; i < 4; ++i)
+    const auto lit = [&](int note) { return note == 0 || std::find(above, above + 3, note) != above + 3; };
+    const Ink held = mix(s.accent, white, 40);
+    c.plate({x - 3, y - 3, kChordWidth + 6, kChordHeight + 6}, 4, black, black);
+    for (int i = 0; i < 8; ++i)
+        c.plate({x + 12 * i, y, 13, kChordHeight}, 3, black, black),
+            c.plate({x + 12 * i + 1, y, 11, kChordHeight}, 2, lit(i / 7 * 12 + semitone[i % 7]) ? held : 0xff777b7f,
+                    lit(i / 7 * 12 + semitone[i % 7]) ? held : 0xffa4a7a8);
+    for (int note = 1; note < 12; ++note)
+        if (whiteOf[note] < 0)
         {
-            const Rect across = cell(bed, i, 4, 6), down = cell({bed.y, 0, bed.h, 0}, row, 4, 6);
-            const Rect pad{across.x, down.x, across.w, down.w};
-            c.plate(pad, 4, mix(s.accent, white, 60), mix(s.accent, black, 70));
-            c.plate(inset(pad, 2, 2), 3, mix(s.accent, black, 110), mix(s.accent, black, 160));
+            const Rect key{x + 12 * whiteOf[note - 1] + 8, y, 9, kChordHeight * 6 / 10};
+            c.plate({key.x - 1, key.y, key.w + 2, key.h + 1}, 2, black, black);
+            if (lit(note))
+                c.plate(key, 2, held, held);
         }
+}
+
+void field(Canvas& c, Rect r, const Skin& s, const Field& f)
+{
+    const bool live = f.liveX || f.liveY;
+    const Ink ink = live ? s.accent : s.off;
+    c.plate(r, 8, mix(black, ink, 130), mix(black, ink, 90));
+    const Rect glass = inset(r, 2, 2);
+    c.plate(glass, 6, mix(black, ink, 26), mix(black, ink, 14));
+    const auto column = [&](float v) { return r.x + kFieldEdge + int((r.w - 2 * kFieldEdge) * v + .5f); };
+    const auto line = [&](float v) { return r.y + r.h - kFieldEdge - int((r.h - 2 * kFieldEdge) * v + .5f); };
+    const int x = column(f.x), y = line(f.y);
+    // A fill that starts at an end starts at the glass.
+    const int x0 = f.fromX > 0 ? column(f.fromX) : glass.x + 2, y0 = f.fromY > 0 ? line(f.fromY) : glass.y + glass.h - 2;
+    c.plate({std::min(x, x0), std::min(y, y0), std::abs(x - x0) + 1, std::abs(y - y0) + 1}, 0, mix(black, ink, 84), mix(black, ink, 48));
+    c.fill({x, glass.y, 1, glass.h}, mix(black, f.liveX ? s.light : s.off, 130));
+    c.fill({glass.x, y, glass.w, 1}, mix(black, f.liveY ? s.light : s.off, 130));
 }
 
 } // namespace zilla::panel

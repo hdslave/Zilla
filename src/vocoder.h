@@ -62,7 +62,7 @@ class VocoderScreen
     enum Section : uint8_t { Play, Voice, Speech, Synth, Chord, InOut, SectionCount };
 
   private:
-    enum Drag : uint8_t { Idle, Button, Dial, Choice, Piano, Face, Echo, Formants, AttackGrip, ReleaseGrip, Consonants, Filter };
+    enum Drag : uint8_t { Idle, Button, Dial, Choice, Piano, Face, Echo, Formants, AttackGrip, ReleaseGrip, Consonants, Filter, LeftField, RightField, Throw };
     struct View
     {
         double v[kParamCount];
@@ -74,6 +74,7 @@ class VocoderScreen
         uint8_t moving[2]; // the controls the plate explains, or 0
         int8_t slot, base;
         uint8_t pick, tracks, own; // the open track picker (1 the voice's, 2 the tone's), and the host's tracks
+        uint8_t thrown;            // the button on PLAY that a finger holds down, counted from 1, or 0
     };
     void endDrag();
     void reconcile();
@@ -116,6 +117,8 @@ class VocoderScreen
     clap_id moving_[2] = {};          // what moved last, and for how many more frames the plate explains it
     int movingFor_ = 0;
     double startValue_ = 0;
+    uint8_t thrown_ = 0;
+    double thrownTo_ = 0;
     bool caught_ = false;             // the finger landed on the grip, this far from its middle
     Point catch_{};
     int startY_ = 0, startBank_ = -1, activeBank_ = -1;
@@ -458,6 +461,11 @@ class Vocoder final : public PluginBase
     uint32_t tracks_ = 0, ownTrack_ = 0;
     Ramp padGate_;
     float bends_[kVoices]{};
+    // The notes that sound for the held keys, the newest first, and the key that bends each. 0: none
+    int padChord_ = 0;
+    unsigned tones_ = 0; // so many of them are one pad's chord, and slide with it
+    uint8_t played_[kVoices]{}, bentBy_[kVoices]{};
+    void spreadKeys();
     std::atomic<uint8_t> heldNote_{0};
     void updatePlayedNotes(bool first);
 };

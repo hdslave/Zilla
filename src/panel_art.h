@@ -104,9 +104,18 @@ struct Keyboard
     int8_t slotOf[kKeys]; // the note slot (0..4) that plays each key, or -1
     int selected, held;   // the slot being set, and the key a pad or MIDI note plays, or -1
     int base, top;        // the lowest note, and the highest that can be chosen
-    bool live, numbered;  // numbered: print the slots on their keys
+    bool numbered;        // print the slots on their keys
 };
 void piano(Canvas& c, Rect bed, const Skin& s, const Keyboard& k);
-// The machine's sixteen pads over the keys. The glass between them is dark but not solid: a key played below shines through.
-void pads(Canvas& c, Rect r, const Skin& s);
+// One octave of small keys with a chord on it: the C, and `above` in semitones over it.
+constexpr int kChordWidth = 97, kChordHeight = 34;
+void chord(Canvas& c, int x, int y, const Skin& s, const int8_t (&above)[3]);
+// An XY pad on the glass, filled from the origins (0..1) to the grip.
+struct Field
+{
+    float x, y, fromX, fromY;
+    bool liveX, liveY;
+};
+void field(Canvas& c, Rect r, const Skin& s, const Field& f);
+constexpr int kFieldEdge = 13; // how near the grip comes to the edge
 } // namespace zilla::panel

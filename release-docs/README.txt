@@ -25,7 +25,8 @@ Each of the nine voices is a robot with its own colours.
 Daft / After Hours
   On a PLUGIN track, use a host with org.sixteen.audio-input/1.
   Load After Hours, choose IN L or IN R on IN/OUT, and sing one voice at
-  line level while holding pads in SCALE mode. Play up to five notes.
+  line level while holding pads in SCALE mode. Play up to five notes, or
+  let one pad play a whole chord (see With the pads).
   The last release silences the output. No THRU track is needed.
   A MIDI keyboard on the track's MIDI IN channel plays like the pads.
   Its sustain pedal holds keys and pads while your voice goes on
@@ -82,7 +83,8 @@ The panel
 
   Page      Picture               Knobs 1 to 6
   PLAY      keyboard and chords,  depends on the robot, see below
-            or the echoes
+            two XY pads, or the
+            echoes
   VOICE     the voice filters     Shift, Spread, Sharp, Detail, Tolerance,
                                   Gate
   SPEECH    how words fade,       Attack, Release, Sibilance, Sib freq,
@@ -99,7 +101,7 @@ The panel
   Droid     Shift / Sharp         Shift, Sharp, Note, Drive, Detail, Mix
   Lex       Delay / Return        Delay, Return, Tone, Drive, Width, Mix
   Daft      Shift / Tone          Note, Glide, Shift, Tone, Width, Mix
-  On live pads, Fine takes the place of Note in Daft.
+  On live pads, Fine takes the place of Note in Droid and Daft.
 
 Inputs
   Open IN/OUT and tap a source for VOICE and for TONE. SYNTH is the
@@ -130,8 +132,24 @@ Notes
   the keys. OCT- and OCT+ move the keyboard without changing pitch.
   CHORD sets each of the five notes by hand. Pick one above the keys,
   then a key. Tap the lit key of an added note again to remove it. Droid
-  plays one note. Lex and an outside tone use none. A pad you hold
-  lights up on the keys.
+  plays one note. Lex and an outside tone use none.
+
+With the pads
+  While the pads of a PLUGIN track play the notes, PLAY has two XY pads
+  and five buttons for your other hand.
+  The XY pads stay where you leave them. In Retro and Future the left
+  one moves Cutoff and Resonance, the right one Glide and Drive. With an
+  outside tone or on HISS they move Spread and Width, Tone and Drive. In
+  Droid they move Release and Tone, Glide and Width. In Daft they move
+  Fine and Drive, Glide and Width.
+  The buttons act while you hold them. GIANT and TINY move Shift by an
+  octave. BLUR runs the words together. FREEZE holds the vowel. HUMAN
+  lets your own voice through while a pad is held. Daft has SLIDE in
+  place of BLUR.
+  CHORD chooses what one pad plays: its own note, an octave, a fifth or
+  one of five chords. The pad you hit last brings the chord. Others you
+  hold add their notes, up to five in all. Droid plays one note.
+  A factory preset sets the chord back to SOLO.
 
 Retro
   Start with Eleven Bands. Speak rhythmically over the A2 saw. Tap
@@ -163,7 +181,7 @@ Knobs while the panel is closed
   Voice     Shift, Spread, Sharp, Detail, Tolerance, Gate
   Speech    Attack, Release, Sibilance, Sib freq, Hiss/Buzz, Balance
   Synth     Wave, Fine, Cutoff, Resonance, Glide, Level
-  Chord     Note, Notes 2 to 5, Glide
+  Chord     Note, Notes 2 to 5, Glide, Pad chord
   In/Out    Drive, Tone, Width, Hold, Gain, Mix
   Engine    Mode, Robo, Future voice, Delay voice, Delay, Return, and
             Mod src and Carrier in slots 7 and 8

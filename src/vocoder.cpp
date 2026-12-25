@@ -244,6 +244,17 @@ bool balanceFromText(const char* t, double* out)
     return true;
 }
 
+const char* const kPadChordNames[] = {"Solo", "Octave", "Fifth", "Sus 4", "Minor", "Major", "Minor 7", "Major 7"};
+static_assert(sizeof kPadChordNames / sizeof *kPadChordNames == kPadChordCount);
+void padChordText(double v, char* out, uint32_t size)
+{
+    choiceText(kPadChordNames, v, out, size);
+}
+bool padChordFromText(const char* t, double* out)
+{
+    return choiceFromText(kPadChordNames, t, out);
+}
+
 void trackText(double v, char* out, uint32_t size)
 {
     const int track = int(v + 0.5);
@@ -301,6 +312,7 @@ const ParamInfo kVocoderParams[kParamCount] = {
     {kDetail, "Detail", 0, 1, 0, kAuto, units::percentText, units::percentFromText},
     {kVoiceTrack, "Voice track", 0, 16, 0, kAuto | CLAP_PARAM_IS_STEPPED, trackText, trackFromText},
     {kToneTrack, "Tone track", 0, 16, 0, kAuto | CLAP_PARAM_IS_STEPPED, trackText, trackFromText},
+    {kPadChord, "Pad chord", 0, kPadChordCount - 1, 0, kChoice, padChordText, padChordFromText},
 };
 
 // The same groups, in the same order, as the panel's pages. Hosts show these while the panel is closed.
@@ -308,7 +320,7 @@ const RemotePage kVocoderPages[] = {
     {"Voice", {kShift, kSpread, kSharp, kDetail, kTolerance, kGate, kNone, kNone}},
     {"Speech", {kAttack, kRelease, kSibilance, kSibFreq, kHissMode, kBalance, kNone, kNone}},
     {"Synth", {kWave, kFine, kCutoff, kResonance, kGlide, kLevel, kNone, kNone}},
-    {"Chord", {kNote, kNote2, kNote3, kNote4, kNote5, kGlide, kNone, kNone}},
+    {"Chord", {kNote, kNote2, kNote3, kNote4, kNote5, kGlide, kPadChord, kNone}},
     {"In/Out", {kDrive, kTone, kWidth, kHold, kGain, kMix, kNone, kNone}},
     {"Engine", {kMode, kRoboStyle, kFutureVoice, kDelayVoice, kDelay, kReturn, kModSrc, kCarSrc}},
     {"Tracks", {kModSrc, kVoiceTrack, kCarSrc, kToneTrack, kNone, kNone, kNone, kNone}},
@@ -728,6 +740,8 @@ void Vocoder::onReset()
 {
     guide_.reset(unsigned(0.003 * sampleRate_ / kControlFrames + 0.5));
     std::fill_n(bends_, kVoices, 0.0f);
+    padChord_ = static_cast<int>(valueOf(kPadChord) + 0.5f);
+    spreadKeys();
     padGate_.setLength(static_cast<uint32_t>(sampleRate_ * 0.004));
     padGate_.snap(0);
     delayT_.snap(valueOf(kDelay));
@@ -791,10 +805,39 @@ void Vocoder::onReset()
     tickCountdown_ = kControlFrames;
 }
 
+// One pad can play a whole chord. The newest one brings it, and the others that are held fill the voices left over.
+void Vocoder::spreadKeys()
+{
+    unsigned n = 0;
+    const auto add = [&](int key, unsigned by) {
+        if (n < kVoices && std::find(played_, played_ + n, key) == played_ + n)
+            played_[n] = uint8_t(key), bentBy_[n++] = uint8_t(by);
+    };
+    const int lead = guide_.key();
+    const bool chord = lead && padChord_ && liveInput();
+    tones_ = 0;
+    if (chord)
+    {
+        add(lead, 0);
+        for (int above : kPadChords[padChord_])
+            if (above)
+                add(lead + above > 96 ? lead + above - 12 : lead + above, 0);
+        tones_ = n;
+    }
+    for (unsigned i = chord; i < kVoices; ++i)
+        if (const int key = guide_.key(i); chord && key)
+            add(key, i);
+        else if (!chord)
+            played_[i] = uint8_t(key), bentBy_[i] = uint8_t(i);
+    if (chord)
+        std::fill(played_ + n, played_ + kVoices, 0);
+}
+
 // Pad notes belong to this performance. Keep the panel chord intact for
 // effects, presets and return to the saved pitch in desktop hosts.
 void Vocoder::updatePlayedNotes(bool first)
 {
+    spreadKeys();
     const bool held = guide_.key() != 0;
     padGate_.setTarget(held ? 1.0f : 0.0f);
     if (!held)
@@ -811,7 +854,7 @@ void Vocoder::updatePlayedNotes(bool first)
     Ramp* extra[] = {&pitch2T_, &pitch3T_, &pitch4T_, &pitch5T_};
     const VocoderParam ids[] = {kNote2, kNote3, kNote4, kNote5};
     for (unsigned i = 0; i < 4; ++i)
-        extra[i]->snap(held ? float(guide_.key(i + 1)) : valueOf(ids[i]));
+        extra[i]->snap(held ? float(played_[i + 1]) : valueOf(ids[i]));
 }
 
 void Vocoder::onParamChanged(uint32_t index, double value)
@@ -874,6 +917,11 @@ void Vocoder::onParamChanged(uint32_t index, double value)
     case kBalance: balS_.setTarget(static_cast<float>(value)); break;
     case kGate: gateT_.setTarget(static_cast<float>(value)); break;
     case kDetail: detailT_.setTarget(static_cast<float>(value)); break;
+    case kPadChord:
+        padChord_ = static_cast<int>(value + 0.5);
+        if (guide_.key())
+            updatePlayedNotes(false);
+        break;
     case kFutureVoice:
         if (glass_ != (value >= 0.5))
         {
@@ -1158,8 +1206,13 @@ void Vocoder::controlTick()
     const float toneV = toneT_.fast();
     const float note = pitchT_.fast();
     if (guide_.held())
+    {
+        float bend[kVoices];
         for (unsigned i = 0; i < kVoices; ++i)
-            bends_[i] = guide_.stepBend(i);
+            bend[i] = guide_.stepBend(i);
+        for (unsigned i = 0; i < kVoices; ++i)
+            bends_[i] = bend[bentBy_[i]];
+    }
     const float pitch = note + bends_[0];
     const float detail = detailT_.fast();
     // Less output saturation in Future to keep the chord voices distinct.
@@ -1246,7 +1299,7 @@ void Vocoder::controlTick()
         if (liveInput() || guide_.key())
         {
             for (unsigned i = 0; i < Vocalist::voices; ++i)
-                if (const int key = guide_.key(i))
+                if (const int key = played_[i])
                     notes[i] = key + fine;
         }
         else
@@ -1635,7 +1688,7 @@ void Vocoder::updateChordNotes(float pitch)
     // A chord voice starts only when its MIDI note differs from the
     // base note. Recalculate its exponential when it starts or glides.
     auto chordVoice = [&](uint32_t v, float np, float& last) {
-        const float note = np;
+        const float note = v < tones_ ? pitch + float(played_[v] - played_[0]) : np;
         uint32_t on = 0;
         if (np > 0.5f && std::fabs(note - pitch) > 0.01f)
             on = 1;

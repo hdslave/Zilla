@@ -6,7 +6,7 @@ Zilla is a playable vocal processor and track effect for the TORAIZ SP-16. It ha
 
 ![The Daft robot singing a note held on a pad](docs/daft.png)
 
-**Live pads.** On a DriftOS build with `org.sixteen.audio-input/1`, set the track type to **PLUGIN**, choose **Zilla** and load **After Hours**. Connect a line-level voice, open **IN/OUT** and choose **IN L** or **IN R** for the voice, then hold a pad in SCALE mode while singing. Play a melody or hold up to five different pitches. The sequencer and MIDI notes work too. Releasing the last key closes the output, including dry Mix. Keep a parallel THRU track muted to hear only Zilla.
+**Live pads.** On a DriftOS build with `org.sixteen.audio-input/1`, set the track type to **PLUGIN**, choose **Zilla** and load **After Hours**. Connect a line-level voice, open **IN/OUT** and choose **IN L** or **IN R** for the voice, then hold a pad in SCALE mode while singing. Play a melody or hold up to five different pitches, or let one pad play a [whole chord](#with-the-pads). The sequencer and MIDI notes work too. Releasing the last key closes the output, including dry Mix. Keep a parallel THRU track muted to hear only Zilla.
 
 **Fixed pitch.** Insert Zilla in the device chain of a **THRU** track set to the matching LINE IN. Load **After Hours** and use the keyboard on **PLAY**, **Note** or the selector to set the pitch. It starts on A3 and keeps playing between touches. Add up to four harmony notes on the **CHORD** page. This also works on hosts that supply audio only to effects.
 
@@ -50,18 +50,18 @@ The [voice reference guide](docs/voicing.md) records the listening targets, mode
 
 | Page | The picture | Knobs 1–6 |
 | --- | --- | --- |
-| **PLAY** | A keyboard with chord buttons. For the two Lex robots, the echoes | The ones you play most, see below |
+| **PLAY** | A keyboard with chord buttons. While the pads play, [two XY pads and five buttons](#with-the-pads). For the two Lex robots, the echoes | The ones you play most, see below |
 | **VOICE** | The voice filters, filled by what they let through. Drag the grip across from a giant to a tiny voice, and up from smooth to crisp words. Droid and Daft have no such filters, so theirs shows the last moments of your voice | Shift, Spread, Sharp, Detail, Tolerance, Gate |
 | **SPEECH** | How words fade in and out, with a grip for each, and the S and T sounds. BUZZ, BOTH and HISS choose a tone, a whisper or both | Attack, Release, Sibilance, Sib freq, Hiss/Buzz, Balance |
 | **SYNTH** | The three waves and the filter curve. Drag its grip for a dark or bright tone and a ringing edge | Wave, Fine, Cutoff, Resonance, Glide, Level |
-| **CHORD** | The keyboard with five numbered notes | Notes 1–5, Glide |
+| **CHORD** | The keyboard with five numbered notes. While the pads play, the chord of one pad | Notes 1–5, Glide. With pads Chord, Fine, Glide, Width, Drive, Mix |
 | **IN/OUT** | Where the voice and the tone come from | Drive, Tone, Width, Gate, Gain, Mix |
 
 | Robot | Knobs 1–6 on PLAY |
 | --- | --- |
 | Intergalactic, Clockwork, Classic 16 | Shift, Sharp, Attack, Release, Detail, Mix |
 | Crystal, Glass | Shift, Sharp, Width, Detail, Release, Mix |
-| Droid | Shift, Sharp, Note, Drive, Detail, Mix |
+| Droid | Shift, Sharp, Note (Fine on pads), Drive, Detail, Mix |
 | Lex Planet, Lex Circuit | Delay, Return, Tone, Drive, Width, Mix |
 | Daft | Note (Fine on pads), Glide, Shift, Tone, Width, Mix |
 
@@ -83,7 +83,7 @@ You can still turn a gray control to prepare it. It keeps its value and lights u
 | --- | --- |
 | Classic 16 | Gate |
 | Intergalactic, Clockwork, Future | None |
-| Robo · Droid | Carrier, Notes 2–5, Wave, Cutoff, Resonance, Level, Spread, Tolerance, Hiss/Buzz, Balance |
+| Robo · Droid | Carrier, Notes 2–5, Pad chord, Wave, Cutoff, Resonance, Level, Spread, Tolerance, Hiss/Buzz, Balance |
 | Robo · Lex | Everything on VOICE, SPEECH, SYNTH and CHORD, and Carrier |
 | Daft | Everything on SPEECH, Carrier, Wave, Cutoff, Resonance, Level, Spread, Sharp, Tolerance, Detail |
 
@@ -91,13 +91,14 @@ The model choices of the other engines (Robo, Future voice, Delay voice) and Lex
 
 | Setting | What it puts to sleep |
 | --- | --- |
-| An outside carrier | The built-in synth: Notes, Wave, Fine, Cutoff, Resonance, Glide and Level, plus Tolerance in Future |
+| An outside carrier | The built-in synth: Notes, Pad chord, Wave, Fine, Cutoff, Resonance, Glide and Level, plus Tolerance in Future |
 | Hiss/Buzz on Buzz | Sibilance, Sib freq and Balance in Retro |
 | Hiss/Buzz on Hiss | The carrier, synth and Balance in Retro. Clockwork then passes only its high channel, so the VOICE page, Attack, Release and Hold sleep too |
 | Hiss/Buzz and Balance in Future | They work together. Balance needs Hiss+Buzz, and Hiss/Buzz needs Balance away from 0 |
 | Sibilance at 0% | Sib freq, except in Classic 16 |
 | Hold | Attack, Release and, by engine, Gate, Sharp, Detail, Mod src, Delay or Return |
 | Pads on a PLUGIN track | Note and Notes 2–5, because the pads play the pitch |
+| No pads: any other track, or a slot | Pad chord |
 | One note in Future | Tolerance, which spreads a chord |
 | Mix at 0% | Everything but Mix and the choice of engine |
 
@@ -115,12 +116,35 @@ A project that saved parameter values in 0.4.0 loads with Crystal selected and D
 
 ![A minor chord on the CHORD page](docs/keys.png)
 
-**PLAY** has the keyboard for a tune. Touch a key or slide across them while you speak. The robot holds the note after you lift your finger. A pad or MIDI note you hold lights up here too. On a live PLUGIN track the pads play the robot, so the keys turn gray under a small picture of the pads and show what you play. A MIDI keyboard on the track's MIDI IN channel plays it in the same way, with up to five notes, the pitch wheel and the sustain pedal. The pedal holds pads and keyboard notes alike, while your voice goes on shaping them. HOLD is different: it freezes the vowel.
+**PLAY** has the keyboard for a tune. Touch a key or slide across them while you speak. The robot holds the note after you lift your finger. A MIDI note you hold lights up here too.
 
 - **SOLO, FIFTH, MINOR** and **MAJOR** build a chord on your note. While one of them is lit, the whole chord moves with the key you play. Notes above C6 fold down an octave. A chord you made by hand stays where you put it.
 - **OCT−** and **OCT+** move the keyboard without retuning.
 - **CHORD** sets each note by hand. Tap one of the five numbered notes, then a key. Tap the lit key of an added note again to remove it. The first note spans C1–C7. The others reach C6. The knobs also allow notes below C1.
 - Droid plays one note. The Lex robots and an outside tone use none, and the keyboard says why.
+
+### With the pads
+
+![Two XY pads and five buttons on PLAY while the pads play the notes](docs/pads.png)
+
+On a live PLUGIN track the pads play the robot. A MIDI keyboard on the track's MIDI IN channel plays it in the same way, with up to five notes, the pitch wheel and the sustain pedal. The pedal holds pads and keyboard notes alike, while your voice goes on shaping them.
+
+**PLAY** then has no keyboard. It is there for your other hand:
+
+- **Two XY pads** stay where you leave them. With the robot's face that makes three. A caption over each says what its two directions do.
+
+| Robot | Left pad, across and up | Right pad, across and up |
+| --- | --- | --- |
+| The vocoders | Cutoff, Resonance | Glide, Drive |
+| The vocoders with an outside tone or on HISS | Spread, Width | Tone, Drive |
+| Droid | Release, Tone | Glide, Width |
+| Daft | Fine, Drive | Glide, Width |
+
+- **Five buttons** act while you hold them. When you lift your finger, the sound goes back to what it was. **GIANT** and **TINY** move Shift down or up by an octave. **BLUR** lets the words run into each other with a long Release. **FREEZE** holds the vowel, and you can go on playing it. **HUMAN** lets your own voice through while a pad is held. Daft has no Release, so its middle button is **SLIDE**, a long Glide.
+
+![The eight chords one pad can play](docs/pad-chords.png)
+
+**CHORD** chooses what one pad plays: **SOLO**, **OCTAVE**, **FIFTH**, **SUS 4**, **MINOR**, **MAJOR**, **MINOR 7** or **MAJOR 7**. The names of the notes stand in the corner. The pad you hit last brings the chord, and other pads you hold add their own notes, up to five in all. Notes above C7 fold down an octave. The chord bends and slides with its pad. Droid plays one note, so it has no chords. The choice is saved with the project as **Pad chord**, and a factory preset sets it back to SOLO.
 
 ## Input routing
 
@@ -168,9 +192,9 @@ Lex plays the delay from the face, or from the grip on the first echo. Hold repe
 
 ## Controls
 
-Zilla has 39 automatable parameters. While the panel is closed, seven pages show them: the panel's six groups less PLAY, one for the engine and one for the tracks. A few controls stand on two of them. The first 37 parameter IDs, the factory keys and CLAP ID `com.hdslave.syllable` are unchanged. Four voices and two presets have new names since 0.4.5, and projects that use them open as before. Since 0.4.6 the file is `Zilla.clap`. Existing 0.3.0 states retain their delay settings and default to the Planet voice. Reload **Short Circuit** from the factory bank to hear the restored version. Version 0.3.0 ignores the new voice setting.
+Zilla has 40 automatable parameters. While the panel is closed, seven pages show them: the panel's six groups less PLAY, one for the engine and one for the tracks. A few controls stand on two of them. The first 37 parameter IDs, the factory keys and CLAP ID `com.hdslave.syllable` are unchanged. Four voices and two presets have new names since 0.4.5, and projects that use them open as before. Since 0.4.6 the file is `Zilla.clap`. Existing 0.3.0 states retain their delay settings and default to the Planet voice. Reload **Short Circuit** from the factory bank to hear the restored version. Version 0.3.0 ignores the new voice setting.
 
-State version 2 imports version 1. Old states with fewer than 32 controls load with Width off, and those with 37 load without tracks. Old active Lex patches recover Delay and Return from the original split and release settings. Reassign old host automation of those two controls to IDs 33 and 34. Versions before 0.3.0 cannot read version 2 states.
+State version 2 imports version 1. Old states with fewer than 32 controls load with Width off, those with 37 load without tracks, and those with 39 load with one note for each pad. Old active Lex patches recover Delay and Return from the original split and release settings. Reassign old host automation of those two controls to IDs 33 and 34. Versions before 0.3.0 cannot read version 2 states.
 
 ### Formant
 
@@ -211,6 +235,7 @@ State version 2 imports version 1. Old states with fewer than 32 controls load w
 | --- | --- | --- | --- | --- |
 | 13 | Note | C1 .. C7 (MIDI 24 .. 96) | A2 (MIDI 45, 110 Hz) | Voice pitch or the fixed pitch of Droid and Daft. |
 | 25–28 | Note 2 – Note 5 | Off, C#0 .. C6 (MIDI 13 .. 84) | Off | Extra notes. They share the filter and glide time. Tolerance detunes them slightly. They also set harmony pitches in the Daft effect. |
+| 40 | Pad chord | Solo, Octave, Fifth, Sus 4, Minor, Major, Minor 7, Major 7 | Solo | What one pad or MIDI note plays on a live PLUGIN track. |
 
 Glide stands here again. Played pad notes replace the stored pitches on a live PLUGIN track.
 
