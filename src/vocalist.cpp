@@ -15,6 +15,7 @@ static float smoothStep(float t)
 void PitchGuide::reset(unsigned bendTicks)
 {
     count_ = 0;
+    pedal_ = false;
     bendTicks_ = bendTicks;
     std::fill(std::begin(channelBend_), std::end(channelBend_), 0.0f);
 }
@@ -41,6 +42,15 @@ void PitchGuide::bend(int32_t id, int16_t channel, int16_t key, float semitones)
             notes_[i].bend.setTarget(semitones);
 }
 
+// The pedal comes up: what only it held ends.
+bool PitchGuide::lift()
+{
+    pedal_ = false;
+    const unsigned before = count_;
+    count_ = std::remove_if(notes_, notes_ + count_, [](const Note& n) { return n.pedal; }) - notes_;
+    return count_ != before;
+}
+
 bool PitchGuide::event(const clap_event_header_t* e)
 {
     if (e->space_id != CLAP_CORE_EVENT_SPACE_ID)
@@ -57,7 +67,7 @@ bool PitchGuide::event(const clap_event_header_t* e)
         return false;
     }
     Note note{-1, -1, -1, {}};
-    bool on = false;
+    bool on = false, up = false; // up: a key that the pedal may hold
     if (e->type == CLAP_EVENT_MIDI && e->size >= sizeof(clap_event_midi_t))
     {
         const auto& m = *reinterpret_cast<const clap_event_midi_t*>(e);
@@ -75,6 +85,14 @@ bool PitchGuide::event(const clap_event_header_t* e)
         {
             note.key = m.data[1];
             on = type == 0x90 && m.data[2] != 0;
+            up = !on;
+        }
+        else if (type == 0xb0 && (m.data[1] == 64 || m.data[1] == 121)) // sustain pedal, reset all controllers
+        {
+            if (m.data[1] == 121 || m.data[2] < 64)
+                return lift();
+            pedal_ = true;
+            return false;
         }
         else if (type != 0xb0 || (m.data[1] != 120 && m.data[1] != 123))
             return false;
@@ -87,6 +105,8 @@ bool PitchGuide::event(const clap_event_header_t* e)
         if (n.port_index != 0 && (on || n.port_index != -1))
             return false;
         note = {n.note_id, n.channel, n.key, {}};
+        // A release that names no key is a stop. It ends what the pedal holds too.
+        up = e->type == CLAP_EVENT_NOTE_OFF && (n.key != -1 || n.note_id != -1);
     }
     else
         return false;
@@ -95,6 +115,19 @@ bool PitchGuide::event(const clap_event_header_t* e)
     {
         if (note.key < 0 || note.key > 127 || note.channel < 0 || note.channel > 15)
             return false;
+        // A key played again replaces the note the pedal kept. With every voice in use, the pedal's oldest note makes
+        // way before one whose key is down.
+        const auto drop = [&](auto gone) {
+            Note* const end = notes_ + count_;
+            Note* const old = std::find_if(notes_, end, gone);
+            if (old == end)
+                return false;
+            std::move(old + 1, end, old);
+            --count_;
+            return true;
+        };
+        drop([&](const Note& n) { return n.pedal && n.key == note.key; });
+        while (count_ >= kVoices && drop([](const Note& n) { return n.pedal; })) {}
         if (count_ == std::size(notes_))
         {
             std::move(notes_ + 1, notes_ + count_, notes_);
@@ -109,6 +142,12 @@ bool PitchGuide::event(const clap_event_header_t* e)
         auto matches = [&](const Note& held) {
             return held.matches(note.id, note.channel, note.key);
         };
+        if (up && pedal_)
+        {
+            for (unsigned i = 0; i < count_; ++i)
+                notes_[i].pedal |= matches(notes_[i]);
+            return false;
+        }
         count_ = std::remove_if(notes_, notes_ + count_, matches) - notes_;
     }
     return true;

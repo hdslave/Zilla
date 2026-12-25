@@ -1376,6 +1376,95 @@ void testDaft()
           "unvoiced highs stay unshifted");
 }
 
+void testPedal()
+{
+    std::printf("-- sustain pedal in every keyed mode\n");
+    // As DriftOS sends them: pads and steps on channel 1, a keyboard and its pedal on the track's own channel.
+    struct Event
+    {
+        clap_event_note_t note{};
+        clap_event_midi_t midi{};
+        bool isMidi = false, none = false;
+        const clap_event_header_t* header() const { return none ? nullptr : isMidi ? &midi.header : &note.header; }
+    };
+    const auto note = [](uint16_t type, int key, int id, int channel = 0) {
+        Event e;
+        const auto at = int16_t(id < 0 ? -1 : 0);
+        e.note = {{sizeof e.note, 0, CLAP_CORE_EVENT_SPACE_ID, type, 0}, id, at, int16_t(id < 0 ? -1 : channel), int16_t(key), 1};
+        return e;
+    };
+    const auto on = [&](int key, int channel = 0) { return note(CLAP_EVENT_NOTE_ON, key, key, channel); };
+    const auto off = [&](int key, int channel = 0) { return note(CLAP_EVENT_NOTE_OFF, key, key, channel); };
+    const auto cc = [](int number, int value, int status = 0xb3) {
+        Event e;
+        e.isMidi = true;
+        e.midi = {{sizeof e.midi, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, 0}, 0, {uint8_t(status), uint8_t(number), uint8_t(value)}};
+        return e;
+    };
+    const Event down = cc(64, 127), up = cc(64, 0), wait = [] { Event e; e.none = true; return e; }();
+    constexpr uint64_t step = 2048;
+    const auto talk = makeTalk(88200);
+    const auto play = [&](double mode, const std::vector<Event>& events) {
+        Instance in;
+        in.set(30, mode);
+        static_cast<const sixteen_plugin_audio_input_t*>(in.p->get_extension(in.p, SIXTEEN_EXT_AUDIO_INPUT))->set_source(in.p, SIXTEEN_INPUT_EXTERNAL);
+        in.activate();
+        Spec s;
+        s.frames = step;
+        Run all;
+        uint64_t at = 0;
+        s.sig = [&](uint64_t f, int, int) { return talk[(f + at + 41000) % talk.size()]; };
+        for (const auto& e : events)
+        {
+            const Run part = render(in, s, e.header());
+            all.l.insert(all.l.end(), part.l.begin(), part.l.end());
+            all.r.insert(all.r.end(), part.r.begin(), part.r.end());
+            at += step;
+        }
+        return all;
+    };
+    const auto same = [&](double mode, const std::vector<Event>& a, const std::vector<Event>& b, const char* what, int line = __builtin_LINE()) {
+        const Run x = play(mode, a), y = play(mode, b);
+        check(rmsOf(x, step, 3 * step) > 1e-4, "the notes sound", line);
+        check(x.l == y.l && x.r == y.r, what, line);
+    };
+    for (double mode : {0, 1, 2, 3, 4, 5})
+    {
+        same(mode, {on(48), wait, down, off(48), wait, up, wait}, {on(48), wait, wait, wait, wait, off(48), wait}, "the pedal stands in for the key");
+        same(mode, {down, on(48, 3), off(48, 3), on(55), off(55), up, wait},
+             {wait, on(48, 3), wait, on(55), wait, note(CLAP_EVENT_NOTE_OFF, -1, -1), wait}, "a keyboard and the pads both ring until it lifts");
+        const Run ends = play(mode, {down, on(48), off(48), wait, up, wait, wait, wait, wait, wait, wait, wait, wait, wait, wait, wait, wait});
+        check(peakOf(ends, 16 * step, 17 * step) == 0, "and nothing rings on");
+    }
+    same(0, {down, on(48), on(55), off(48), up, wait}, {wait, on(48), on(55), wait, off(48), wait}, "a key still down outlasts the pedal");
+    same(0, {cc(64, 64), on(48), off(48), wait}, {wait, on(48), wait, wait}, "64 is down");
+    same(0, {cc(64, 63), on(48), off(48), wait}, {wait, on(48), off(48), wait}, "63 is up");
+    same(0, {down, on(48), off(48), cc(121, 0), wait}, {wait, on(48), wait, off(48), wait}, "a controller reset lifts it");
+    same(0, {down, cc(48, 90, 0x93), cc(48, 0, 0x93), wait, up}, {wait, cc(48, 90, 0x93), wait, wait, cc(48, 64, 0x83)}, "plain MIDI notes ring too");
+    // What a host stops with ends the notes, pedal or not. The foot is still down for the next ones.
+    for (const Event& stop : {note(CLAP_EVENT_NOTE_OFF, -1, -1), note(CLAP_EVENT_NOTE_CHOKE, -1, -1)})
+        same(0, {down, on(48), off(48), stop, on(52), off(52), wait}, {wait, on(48), wait, stop, on(52), wait, wait}, "a stop ends what the pedal holds");
+    same(0, {down, on(48), note(CLAP_EVENT_NOTE_CHOKE, 48, 48), wait}, {wait, on(48), off(48), wait}, "a note cut off by itself does not ring");
+    same(0, {down, on(48), off(48), cc(123, 0, 0xb0), wait}, {wait, on(48), wait, off(48), wait}, "and so does all notes off");
+    // Played again under the pedal a key is one note, not two.
+    same(0, {down, on(48), off(48), on(48), off(48), up, wait}, {wait, on(48), wait, wait, wait, off(48), wait}, "a key played again is one note");
+    // Five voices: the pedal's oldest note makes way, and the bass under the finger stays.
+    std::vector<Event> run{down, on(36), on(48), off(48), on(52), off(52), on(55), off(55), on(59), off(59), on(64), wait, wait, wait, wait, up, wait, wait, wait, wait, wait};
+    const Run bass = play(0, run);
+    run[1] = wait;
+    const Run none = play(0, run);
+    const auto level = [](const Run& r, uint64_t from, int key) { return goertzelHann(r.l, from * step, 4 * step, 440 * std::exp2((key - 69) / 12.)); };
+    std::printf("  bass under the pedal %.1e (without it %.1e), after it lifts %.1e (%.1e)\n", level(bass, 11, 36), level(none, 11, 36), level(bass, 17, 36), level(none, 17, 36));
+    check(level(bass, 11, 36) > 10 * level(none, 11, 36) && level(bass, 17, 36) > 10 * level(none, 17, 36), "a held bass outlives the pedal's notes");
+    check(level(bass, 11, 52) > 10 * level(bass, 17, 52), "which end as it lifts");
+    // A second 48 in the chord would be a fourth voice and turn the others down (Clockwork shows it best).
+    const Run chord = play(4, {down, on(48), off(48), on(55), off(55), wait, wait, on(64), wait, wait, wait, wait});
+    const Run again = play(4, {down, on(48), off(48), on(55), off(55), on(48), off(48), on(64), wait, wait, wait, wait});
+    const double ratio = level(again, 8, 64) / level(chord, 8, 64);
+    std::printf("  a chord with a key played again: %.2f of its level\n", ratio);
+    check(ratio > .9 && ratio < 1.1, "nor does it thin out the chord");
+}
+
 void testPitchBend()
 {
     std::printf("-- pitch bend in every keyed mode\n");
@@ -4158,6 +4247,7 @@ int main(int argc, char** argv)
     testRouting();
     testVoicePitch();
     testDaft();
+    testPedal();
     testPitchBend();
     testFutureMode();
     testEnvelopeAndHold();

@@ -32,13 +32,18 @@ class PitchGuide
         int32_t id;
         int16_t channel, key;
         Ramp bend;
+        bool pedal = false; // its key is up and the sustain pedal holds it
         bool matches(int32_t otherId, int16_t otherChannel, int16_t otherKey) const;
     };
     void bend(int32_t id, int16_t channel, int16_t key, float semitones);
     float channelBend_[16]{};
     unsigned bendTicks_ = 1;
+    // Pads, steps and a keyboard reach one track on different channels, so the pedal holds them all.
+    bool lift();
+    static constexpr unsigned kVoices = 5;
     Note notes_[32]{};
     unsigned count_ = 0;
+    bool pedal_ = false;
 };
 
 class Vocalist

@@ -28,7 +28,8 @@ Daft / After Hours
   line level while holding pads in SCALE mode. Play up to five notes.
   The last release silences the output. No THRU track is needed.
   A MIDI keyboard on the track's MIDI IN channel plays like the pads.
-  Zilla does not follow the sustain pedal. Use HOLD.
+  Its sustain pedal holds keys and pads while your voice goes on
+  shaping them.
   The PITCH strip or MIDI wheel bends the played notes in Daft,
   Classic 16, Future, Intergalactic, Clockwork and Droid. MIDI wheel
   range is two semitones up or down.

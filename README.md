@@ -115,7 +115,7 @@ A project that saved parameter values in 0.4.0 loads with Crystal selected and D
 
 ![A minor chord on the CHORD page](docs/keys.png)
 
-**PLAY** has the keyboard for a tune. Touch a key or slide across them while you speak. The robot holds the note after you lift your finger. A pad or MIDI note you hold lights up here too. On a live PLUGIN track the pads play the robot, so the keys turn gray under a small picture of the pads and show what you play. A MIDI keyboard on the track's MIDI IN channel plays it in the same way, with up to five notes and the pitch wheel. Zilla does not follow the sustain pedal. Use HOLD.
+**PLAY** has the keyboard for a tune. Touch a key or slide across them while you speak. The robot holds the note after you lift your finger. A pad or MIDI note you hold lights up here too. On a live PLUGIN track the pads play the robot, so the keys turn gray under a small picture of the pads and show what you play. A MIDI keyboard on the track's MIDI IN channel plays it in the same way, with up to five notes, the pitch wheel and the sustain pedal. The pedal holds pads and keyboard notes alike, while your voice goes on shaping them. HOLD is different: it freezes the vowel.
 
 - **SOLO, FIFTH, MINOR** and **MAJOR** build a chord on your note. While one of them is lit, the whole chord moves with the key you play. Notes above C6 fold down an octave. A chord you made by hand stays where you put it.
 - **OCT−** and **OCT+** move the keyboard without retuning.
