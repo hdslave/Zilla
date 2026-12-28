@@ -76,7 +76,7 @@ const uint32_t kVocoderPresetCount = sizeof kVocoderPresets / sizeof kVocoderPre
 
 namespace
 {
-const clap_preset_discovery_provider_descriptor_t kProvider = {CLAP_VERSION_INIT, "com.hdslave.syllable-presets",
+const clap_preset_discovery_provider_descriptor_t kProvider = {CLAP_VERSION_INIT, "com.hdslave.zilla-presets",
                                                                kDisplayName, "hdslave"};
 
 struct Provider

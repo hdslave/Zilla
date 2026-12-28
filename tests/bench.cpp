@@ -55,7 +55,7 @@ int main(int argc, char** argv)
     if (! entry || ! entry->init(path))
         return 1;
     const auto* factory = static_cast<const clap_plugin_factory_t*>(entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
-    const clap_plugin_t* p = factory ? factory->create_plugin(factory, &kHost, "com.hdslave.syllable") : nullptr;
+    const clap_plugin_t* p = factory ? factory->create_plugin(factory, &kHost, "com.hdslave.zilla") : nullptr;
     if (!p || !p->init(p))
         return 1;
     if (argc > 3)

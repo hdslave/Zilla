@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// Zilla. Projects find the plug-in by its ID, which has been the same since the first release.
+// Zilla.
 // The DSP lives in Vocoder::renderSpan / processSegment. The CLAP glue
 // is the sp16plugins template's, shared by plugin_base.cpp.
 //
@@ -331,10 +331,10 @@ const char* const kVocoderFeatures[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_P
                                         "hdslave:vocoder", nullptr};
 } // namespace
 
-// The id never changes once released: projects store it (SPEC 1, Format and binary).
+// DriftOS migrates earlier project IDs on load.
 const clap_plugin_descriptor_t kVocoderDescriptor = {
     CLAP_VERSION_INIT,
-    "com.hdslave.syllable",
+    "com.hdslave.zilla",
     kDisplayName,
     "hdslave",
     "",

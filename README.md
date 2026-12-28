@@ -1,6 +1,6 @@
 # hdslave Zilla
 
-Zilla is a playable vocal processor and track effect for the TORAIZ SP-16. It has four performance modes and 26 factory patches. Its plug-in ID, parameter IDs and presets are still those of the first release.
+Zilla is a playable vocal processor and track effect for the TORAIZ SP-16. It has four performance modes and 26 factory patches. Its CLAP ID is `com.hdslave.zilla`.
 
 ## Play Daft
 
@@ -192,7 +192,7 @@ Lex plays the delay from the face, or from the grip on the first echo. Hold repe
 
 ## Controls
 
-Zilla has 40 automatable parameters. While the panel is closed, seven pages show them: the panel's six groups less PLAY, one for the engine and one for the tracks. A few controls stand on two of them. The first 37 parameter IDs, the factory keys and CLAP ID `com.hdslave.syllable` are unchanged. Four voices and two presets have new names since 0.4.5, and projects that use them open as before. Since 0.4.6 the file is `Zilla.clap`. Existing 0.3.0 states retain their delay settings and default to the Planet voice. Reload **Short Circuit** from the factory bank to hear the restored version. Version 0.3.0 ignores the new voice setting.
+Zilla has 40 automatable parameters. While the panel is closed, seven pages show them: the panel's six groups less PLAY, one for the engine and one for the tracks. A few controls stand on two of them. The CLAP ID is `com.hdslave.zilla`. Use DriftOS with project ID migration to open older projects. The first 37 parameter IDs and factory keys are unchanged. Four voices and two presets have new names since 0.4.5, and projects that use them open as before. Since 0.4.6 the file is `Zilla.clap`. Existing 0.3.0 states retain their delay settings and default to the Planet voice. Reload **Short Circuit** from the factory bank to hear the restored version. Version 0.3.0 ignores the new voice setting.
 
 State version 2 imports version 1. Old states with fewer than 32 controls load with Width off, those with 37 load without tracks, and those with 39 load with one note for each pad. Old active Lex patches recover Delay and Return from the original split and release settings. Reassign old host automation of those two controls to IDs 33 and 34. Versions before 0.3.0 cannot read version 2 states.
 
@@ -271,7 +271,7 @@ See the [earlier engineering archive](docs/engineering-0.1.md) for the original 
 
 Use an ARM package for the SP-16. From 0.4.6, unzip it on your computer and drag `Zilla.clap` and the `Zilla` folder, which holds the guide and licence notices, into the `Plugins` folder at the root of the stick. From an earlier package, copy only the `.clap` file into that folder: its own `Plugins` folder would replace yours on a Mac and delete your other plug-ins. The macOS build is a separate desktop CLAP bundle.
 
-**Zilla 0.4.6 replaces `Plugins/Syllable.clap`.** Delete that file if it is still there. With both files on the stick, a host that takes the first of two equal plug-ins in name order keeps loading the old one. Projects and presets are not affected, because hosts find the plug-in by its ID. The sound is that of the 0.4.5 preview.
+**Zilla 0.4.6 replaces `Plugins/Syllable.clap`.** Delete that file if it is still there. Back up standalone user presets before upgrading.
 
 ## Build and test
 

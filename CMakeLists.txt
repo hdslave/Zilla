@@ -17,8 +17,7 @@ endif()
 
 include(cmake/sp16plugins.cmake)
 
-# The file name is part of what a project may store (SPEC 1.5): keep it in every release. 0.4.6 took the public name; the
-# file was Syllable.clap before. The plug-in's id did not change.
+# Keep Zilla.clap in sync with the CLAP descriptor and package.
 sp16plugins_add_plugin(Zilla
   src/entry.cpp
   src/plugin_base.cpp

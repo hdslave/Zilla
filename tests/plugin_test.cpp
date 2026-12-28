@@ -116,7 +116,7 @@ struct Instance
 
     Instance()
     {
-        p = gFactory->create_plugin(gFactory, &kHost, "com.hdslave.syllable");
+        p = gFactory->create_plugin(gFactory, &kHost, "com.hdslave.zilla");
         check(p != nullptr, "create Zilla");
         check(p->init(p), "init");
         params = static_cast<const clap_plugin_params_t*>(p->get_extension(p, CLAP_EXT_PARAMS));
@@ -4522,7 +4522,7 @@ int main(int argc, char** argv)
     check(gFactory != nullptr, "plugin factory");
     check(gFactory->get_plugin_count(gFactory) == 1, "one plug-in");
     const clap_plugin_descriptor_t* d = gFactory->get_plugin_descriptor(gFactory, 0);
-    check(std::strcmp(d->id, "com.hdslave.syllable") == 0, "retain the saved project ID");
+    check(std::strcmp(d->id, "com.hdslave.zilla") == 0, "match the Zilla CLAP ID");
     check(std::strcmp(d->name, "Zilla") == 0, "display name");
     check(std::strcmp(d->version, ZILLA_VERSION) == 0, "the descriptor has the project's version");
     std::printf("plug-in: %s (%s) %s\n", d->name, d->id, d->version);
