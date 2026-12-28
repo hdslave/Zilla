@@ -1,4 +1,4 @@
-hdslave Zilla 0.4.6
+hdslave Zilla 0.4.7
 ===================
 
 Installing
@@ -15,8 +15,9 @@ Installing
   Zilla was called Syllable before. Zilla.clap replaces Syllable.clap.
   Delete that file if it is still in the Plugins folder, or the host may
   keep loading the old version. This build uses com.hdslave.zilla.
-  Use DriftOS with project ID migration to open older projects.
-  Back up standalone user presets before upgrading.
+  Back up your projects and presets. Open a copy in DriftOS with
+  project and preset migration. Saving edits to an older user preset
+  keeps the original.
   Older releases kept this file in a folder of PluginDocs on the stick,
   which can go too.
 

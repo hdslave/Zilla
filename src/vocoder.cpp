@@ -340,7 +340,7 @@ const clap_plugin_descriptor_t kVocoderDescriptor = {
     "",
     "",
     "",
-    "0.4.6",
+    "0.4.7",
     "Analog and digital vocoding, robot voices and live vocal harmony",
     kVocoderFeatures};
 

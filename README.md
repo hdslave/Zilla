@@ -2,6 +2,8 @@
 
 Zilla is a playable vocal processor and track effect for the TORAIZ SP-16. It has four performance modes and 26 factory patches. Its CLAP ID is `com.hdslave.zilla`.
 
+**SP-16 0.4.7** uses `com.hdslave.zilla`. Back up projects and presets before upgrading. Open a copy in [DriftOS with project and preset migration](https://github.com/hdslave/DriftOS/commit/551c9fffe91e823f1a82366228bdad1638352390) or a later build. Your earlier user presets remain available. Saving an edit creates a copy under the new ID.
+
 ## Play Daft
 
 ![The Daft robot singing a note held on a pad](docs/daft.png)
@@ -271,7 +273,7 @@ See the [earlier engineering archive](docs/engineering-0.1.md) for the original 
 
 Use an ARM package for the SP-16. From 0.4.6, unzip it on your computer and drag `Zilla.clap` and the `Zilla` folder, which holds the guide and licence notices, into the `Plugins` folder at the root of the stick. From an earlier package, copy only the `.clap` file into that folder: its own `Plugins` folder would replace yours on a Mac and delete your other plug-ins. The macOS build is a separate desktop CLAP bundle.
 
-**Zilla 0.4.6 replaces `Plugins/Syllable.clap`.** Delete that file if it is still there. Back up standalone user presets before upgrading.
+**Zilla.clap replaces `Plugins/Syllable.clap`.** Delete that file if it is still there. Back up standalone user presets before upgrading.
 
 ## Build and test
 
