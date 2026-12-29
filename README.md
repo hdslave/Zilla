@@ -4,6 +4,8 @@ Zilla is a playable vocal processor and track effect for the TORAIZ SP-16. It ha
 
 [**Download Zilla 0.4.7 for SP-16**](https://github.com/hdslave/Zilla/releases/download/v0.4.7/Zilla-0.4.7-SP-16.zip)
 
+**Desktop 0.4.7** · Mac [CLAP](https://github.com/hdslave/Zilla/releases/download/desktop-v0.4.7/Zilla-0.4.7-macOS-arm64-CLAP.zip) (Apple Silicon development build). The editor uses the SP-16 screen extension.
+
 **SP-16 0.4.7** uses `com.hdslave.zilla`. Back up projects and presets before upgrading. Open a copy in [DriftOS with project and preset migration](https://github.com/hdslave/DriftOS/commit/551c9fffe91e823f1a82366228bdad1638352390) or a later build. Your earlier user presets remain available. Saving an edit creates a copy under the new ID.
 
 ## Play Daft
