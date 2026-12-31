@@ -47,6 +47,8 @@ void requestRedraw(const void*)
 void noop(const clap_host_t*) {}
 int remoteChanges = 0;
 const clap_host_remote_controls_t kRemoteHost{[](const clap_host_t*) { ++remoteChanges; }, nullptr};
+int stateMarks = 0;
+const clap_host_state_t kStateHost{[](const clap_host_t*) { ++stateMarks; }};
 const sixteen_host_screen_t kHostScreen{sizeof(sixteen_host_screen_t), SIXTEEN_SCREEN_VERSION, requestRedraw};
 const void* getExtension(const clap_host_t*, const char* id)
 {
@@ -54,6 +56,8 @@ const void* getExtension(const clap_host_t*, const char* id)
         return &kHostScreen;
     if (!std::strcmp(id, CLAP_EXT_REMOTE_CONTROLS))
         return &kRemoteHost;
+    if (!std::strcmp(id, CLAP_EXT_STATE))
+        return &kStateHost;
     return nullptr;
 }
 const clap_host_t kHost{CLAP_VERSION_INIT, nullptr, "zilla-test", "test", "", "1", getExtension, noop, noop, noop};
@@ -3838,6 +3842,54 @@ void testScreen()
     check(interrupted.value(13) == 38 && interrupted.value(25) == 42 && interrupted.value(26) == 45, "the chord slid to D");
 }
 
+// The host saves what the panel changed only when the plug-in says so.
+void testPanelSaves()
+{
+    std::printf("-- panel edits are saved\n");
+    Instance in;
+    in.activate();
+    Surface sf(780, 285);
+    uint32_t n = 0;
+    std::vector<sixteen_screen_rect_t> rects;
+    in.screen->on_open(in.p, 780, 285);
+    check(screenDirtyOk(in, sf, true, SIXTEEN_SCREEN_MAX_DIRTY, n, rects), "open the panel");
+    auto last = in.saveState();
+    int edits = 0, closed = 0;
+    // Taps, drags and drags that the closing panel cuts off, spread over the panel.
+    for (int i = 0; i < 1200; ++i)
+    {
+        const int x = int(std::fmod(.5 + .7548776662466927 * i, 1) * 780), y = int(std::fmod(.5 + .5698402909980532 * i, 1) * 285);
+        const int marks = stateMarks;
+        const bool drags = i % 3 == 0, closes = i % 9 == 0;
+        in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, x, y);
+        if (drags)
+            in.screen->touch(in.p, SIXTEEN_TOUCH_MOVE, std::min(x + 45, 779), std::max(y - 30, 0));
+        if (closes)
+            in.screen->on_close(in.p);
+        else
+            in.screen->touch(in.p, SIXTEEN_TOUCH_UP, drags ? std::min(x + 45, 779) : x, drags ? std::max(y - 30, 0) : y);
+        const auto now = in.saveState();
+        if (now != last)
+        {
+            check(stateMarks > marks, "an edit on the panel marks the state unsaved");
+            ++edits;
+            closed += closes;
+            last = now;
+        }
+        if (closes)
+            in.screen->on_open(in.p, 780, 285);
+        screenDirtyOk(in, sf, closes, SIXTEEN_SCREEN_MAX_DIRTY, n, rects);
+    }
+    check(edits > 300 && closed > 20, "enough edits to judge");
+    std::printf("  %d edits, %d of them cut off by closing the panel\n", edits, closed);
+    const int marks = stateMarks;
+    in.set(zilla::kCutoff, .25);
+    check(in.preset("short-circuit") && in.saveState() != last, "a knob and a preset change the state");
+    in.loadState(last);
+    check(stateMarks == marks, "what the host changes needs no mark");
+    in.screen->on_close(in.p);
+}
+
 void testFormants()
 {
     std::printf("-- formant tracking and sibilance\n");
@@ -4542,6 +4594,7 @@ int main(int argc, char** argv)
     testTracks();
     testControlState();
     testScreen();
+    testPanelSaves();
     testFormants();
     testLevels();
 

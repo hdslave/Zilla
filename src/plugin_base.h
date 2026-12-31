@@ -97,6 +97,7 @@ class PluginBase
         End,
         Single // begin, value and end at once: a button press or a turn of the selector
     };
+    // The end of a gesture that changed a value marks the state unsaved, so the host saves it (sp16plugins SPEC 7.6).
     void editFromScreen(uint32_t index, double value, Gesture gesture);
 
     // Ask the host to call the screen's render soon (any thread). Coalesced: one request until the next render.
@@ -127,6 +128,7 @@ class PluginBase
 
     const clap_host_t* host_;
     const clap_host_params_t* hostParams_ = nullptr;
+    const clap_host_state_t* hostState_ = nullptr;
     const clap_host_preset_load_t* hostPresetLoad_ = nullptr;
     const sixteen_host_screen_t* hostScreen_ = nullptr;
     std::atomic<bool> screenOpen_{false}; // the host has the page open [main]; read by the audio thread
@@ -157,6 +159,7 @@ class PluginBase
     ScreenEdit queue_[kQueueSize];
     std::atomic<uint32_t> queueWrite_{0}, queueRead_{0};
     std::atomic<uint32_t> patch_{0};
+    bool screenEdited_ = false; // a value changed since the state was last marked unsaved [main]
     bool sentBegin_[kMaxParams]{}; // consumer only, including across partial drains
 
     const PluginDef& def_;

@@ -110,13 +110,15 @@ void PluginBase::setAllFromMain(const double* values)
     patch_.fetch_add(1, std::memory_order_release); // pre-load queued reports are stale; only ends already sent pass
     for (uint32_t i = 0; i < def_.paramCount; ++i)
         values_[i].store(clamp(i, values[i]), std::memory_order_relaxed);
+    screenEdited_ = false; // the load replaced what a drag changed
     screenChanged();
 }
 
 void PluginBase::editFromScreen(uint32_t index, double v, Gesture gesture)
 {
     v = clamp(index, v);
-    values_[index].store(v, std::memory_order_relaxed); // heard from the next block on, shown at once
+    if (values_[index].exchange(v, std::memory_order_relaxed) != v) // heard from the next block on, shown at once
+        screenEdited_ = true;
     uint32_t w = queueWrite_.load(std::memory_order_relaxed);
     const uint32_t free = kQueueSize - (w - queueRead_.load(std::memory_order_acquire));
     const uint32_t need = (gesture == Gesture::Begin || gesture == Gesture::End) ? 2u : 3u;
@@ -140,6 +142,12 @@ void PluginBase::editFromScreen(uint32_t index, double v, Gesture gesture)
     // to it then. Ask to process now, so it sounds as if the plug-in had never slept (SPEC 11.6). Any thread (CLAP).
     if (active_ && host_->request_process)
         host_->request_process(host_);
+    if (screenEdited_ && (gesture == Gesture::End || gesture == Gesture::Single))
+    {
+        screenEdited_ = false;
+        if (hostState_ && hostState_->mark_dirty)
+            hostState_->mark_dirty(host_);
+    }
 }
 
 bool PluginBase::sendScreenEdits(const clap_output_events_t* out)
@@ -303,6 +311,7 @@ struct Glue
         // most; this one also works when any of these is missing (SPEC 14.2).
         const clap_host_t* h = s.host_;
         s.hostParams_ = static_cast<const clap_host_params_t*>(h->get_extension(h, CLAP_EXT_PARAMS));
+        s.hostState_ = static_cast<const clap_host_state_t*>(h->get_extension(h, CLAP_EXT_STATE));
         s.hostPresetLoad_ = static_cast<const clap_host_preset_load_t*>(h->get_extension(h, CLAP_EXT_PRESET_LOAD));
         if (! s.hostPresetLoad_)
             s.hostPresetLoad_ =
