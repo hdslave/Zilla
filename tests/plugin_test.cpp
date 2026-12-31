@@ -49,6 +49,7 @@ int remoteChanges = 0;
 const clap_host_remote_controls_t kRemoteHost{[](const clap_host_t*) { ++remoteChanges; }, nullptr};
 int stateMarks = 0;
 const clap_host_state_t kStateHost{[](const clap_host_t*) { ++stateMarks; }};
+const clap_host_state_t* stateHost = &kStateHost; // null: a host without clap.state
 const sixteen_host_screen_t kHostScreen{sizeof(sixteen_host_screen_t), SIXTEEN_SCREEN_VERSION, requestRedraw};
 const void* getExtension(const clap_host_t*, const char* id)
 {
@@ -57,7 +58,7 @@ const void* getExtension(const clap_host_t*, const char* id)
     if (!std::strcmp(id, CLAP_EXT_REMOTE_CONTROLS))
         return &kRemoteHost;
     if (!std::strcmp(id, CLAP_EXT_STATE))
-        return &kStateHost;
+        return stateHost;
     return nullptr;
 }
 const clap_host_t kHost{CLAP_VERSION_INIT, nullptr, "zilla-test", "test", "", "1", getExtension, noop, noop, noop};
@@ -3854,21 +3855,29 @@ void testPanelSaves()
     in.screen->on_open(in.p, 780, 285);
     check(screenDirtyOk(in, sf, true, SIXTEEN_SCREEN_MAX_DIRTY, n, rects), "open the panel");
     auto last = in.saveState();
-    int edits = 0, closed = 0;
+    int edits = 0, closed = 0, quiet = 0, needless = 0, loads = 0;
     // Taps, drags and drags that the closing panel cuts off, spread over the panel.
     for (int i = 0; i < 1200; ++i)
     {
         const int x = int(std::fmod(.5 + .7548776662466927 * i, 1) * 780), y = int(std::fmod(.5 + .5698402909980532 * i, 1) * 285);
         const int marks = stateMarks;
-        const bool drags = i % 3 == 0, closes = i % 9 == 0;
+        const bool drags = i % 3 == 0, closes = i % 9 == 0 || i % 9 == 3;
         in.screen->touch(in.p, SIXTEEN_TOUCH_DOWN, x, y);
         if (drags)
             in.screen->touch(in.p, SIXTEEN_TOUCH_MOVE, std::min(x + 45, 779), std::max(y - 30, 0));
-        if (closes)
+        if (i % 9 == 3 && in.saveState() != last)
+        {
+            in.loadState(last); // in the middle of the drag: what it had changed is gone, so nothing is left to save
+            in.screen->on_close(in.p);
+            check(stateMarks == marks && in.saveState() == last, "a load ends the drag's edit");
+            ++loads;
+        }
+        else if (closes)
             in.screen->on_close(in.p);
         else
             in.screen->touch(in.p, SIXTEEN_TOUCH_UP, drags ? std::min(x + 45, 779) : x, drags ? std::max(y - 30, 0) : y);
         const auto now = in.saveState();
+        check(stateMarks - marks <= 1, "a tap or a drag marks the state once");
         if (now != last)
         {
             check(stateMarks > marks, "an edit on the panel marks the state unsaved");
@@ -3876,18 +3885,46 @@ void testPanelSaves()
             closed += closes;
             last = now;
         }
+        else
+        {
+            ++quiet;
+            needless += stateMarks - marks; // a throw that sprang back, or a drag that came back
+        }
         if (closes)
             in.screen->on_open(in.p, 780, 285);
         screenDirtyOk(in, sf, closes, SIXTEEN_SCREEN_MAX_DIRTY, n, rects);
     }
-    check(edits > 300 && closed > 20, "enough edits to judge");
-    std::printf("  %d edits, %d of them cut off by closing the panel\n", edits, closed);
+    check(edits > 300 && closed > 20 && loads > 20, "enough edits to judge");
+    check(quiet > 100 && needless * 10 < quiet, "a touch that changes nothing needs no mark");
+    std::printf("  %d edits, %d of them cut off by closing the panel; %d of %d other touches marked\n", edits, closed,
+                needless, quiet);
+    {
+        const int marks = stateMarks;
+        in.screen->selector_turn(in.p, 1);
+        const auto now = in.saveState();
+        check(stateMarks - marks == (now != last), "a turn of the selector marks what it changed");
+        last = now;
+    }
     const int marks = stateMarks;
     in.set(zilla::kCutoff, .25);
     check(in.preset("short-circuit") && in.saveState() != last, "a knob and a preset change the state");
     in.loadState(last);
     check(stateMarks == marks, "what the host changes needs no mark");
     in.screen->on_close(in.p);
+    const clap_host_state_t noMark{};
+    for (const auto* offered : {static_cast<const clap_host_state_t*>(nullptr), &noMark})
+    {
+        stateHost = offered;
+        Instance other;
+        stateHost = &kStateHost;
+        other.screen->on_open(other.p, 780, 285);
+        const auto before = other.saveState();
+        for (int i = 0; i < 40; ++i)
+            for (const auto phase : {SIXTEEN_TOUCH_DOWN, SIXTEEN_TOUCH_UP})
+                other.screen->touch(other.p, phase, (i * 97 + 20) % 780, (i * 61 + 15) % 285);
+        check(other.saveState() != before && stateMarks == marks, "the panel works in a host without clap.state");
+        other.screen->on_close(other.p);
+    }
 }
 
 void testFormants()

@@ -1793,6 +1793,7 @@ void open2(const void* p, uint16_t w, uint16_t h)
 void close2(const void* p)
 {
     screenOf(p).close();
+    PluginBase::from(p)->markScreenEdits();
 }
 uint32_t render2(const void* p, const sixteen_screen_surface_t* s, bool full, sixteen_screen_rect_t* dirty,
                  uint32_t max)
@@ -1802,15 +1803,22 @@ uint32_t render2(const void* p, const sixteen_screen_surface_t* s, bool full, si
 }
 bool touch2(const void* p, int32_t phase, int32_t x, int32_t y)
 {
-    return screenOf(p).touch(phase, x, y);
+    const bool used = screenOf(p).touch(phase, x, y);
+    if (phase == SIXTEEN_TOUCH_UP)
+        PluginBase::from(p)->markScreenEdits();
+    return used;
 }
 bool turn2(const void* p, int32_t delta)
 {
-    return screenOf(p).selectorTurn(delta);
+    const bool used = screenOf(p).selectorTurn(delta);
+    PluginBase::from(p)->markScreenEdits();
+    return used;
 }
 bool push2(const void* p)
 {
-    return screenOf(p).selectorPush();
+    const bool used = screenOf(p).selectorPush();
+    PluginBase::from(p)->markScreenEdits();
+    return used;
 }
 
 // Version 1 (sixteen/screen-v1.h): a fixed 780 x 285 canvas, rendered at the host's frame rate; render says whether

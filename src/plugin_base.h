@@ -97,8 +97,10 @@ class PluginBase
         End,
         Single // begin, value and end at once: a button press or a turn of the selector
     };
-    // The end of a gesture that changed a value marks the state unsaved, so the host saves it (sp16plugins SPEC 7.6).
     void editFromScreen(uint32_t index, double value, Gesture gesture);
+    // When the finger lifts, after a turn or a push and when the panel closes: marks the state unsaved if a value
+    // changed, so the host saves it (sp16plugins SPEC 7.6) [main].
+    void markScreenEdits();
 
     // Ask the host to call the screen's render soon (any thread). Coalesced: one request until the next render.
     void screenChanged();

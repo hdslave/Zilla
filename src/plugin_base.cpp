@@ -142,12 +142,15 @@ void PluginBase::editFromScreen(uint32_t index, double v, Gesture gesture)
     // to it then. Ask to process now, so it sounds as if the plug-in had never slept (SPEC 11.6). Any thread (CLAP).
     if (active_ && host_->request_process)
         host_->request_process(host_);
-    if (screenEdited_ && (gesture == Gesture::End || gesture == Gesture::Single))
-    {
-        screenEdited_ = false;
-        if (hostState_ && hostState_->mark_dirty)
-            hostState_->mark_dirty(host_);
-    }
+}
+
+void PluginBase::markScreenEdits()
+{
+    if (! screenEdited_)
+        return;
+    screenEdited_ = false;
+    if (hostState_ && hostState_->mark_dirty)
+        hostState_->mark_dirty(host_);
 }
 
 bool PluginBase::sendScreenEdits(const clap_output_events_t* out)
