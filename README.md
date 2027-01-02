@@ -20,7 +20,7 @@ Zilla is a playable vocal processor and track effect for the TORAIZ SP-16. It ha
 
 The unpitched path is delayed by 16 ms at 44.1 kHz. Vowel timing varies with the input and played pitches, plus the host's audio path. Breath and consonants pass through once. Very wide intervals, a full mix or several people singing together can confuse pitch detection. See the [voicing notes](docs/voicing.md#daft--live-pitch-shifting) for what to listen for.
 
-The live input connection is per instance. On a PLUGIN track, the PITCH strip and a MIDI wheel bend every played note. This applies to the built-in carriers in Classic 16, Future, Intergalactic and Clockwork, the pulse in Droid and the harmonies in Daft. MIDI wheel range is ±2 semitones. Glide sets the time between notes. Pitch bend has its own short smoothing. In a track insert, use the stored keyboard to set the pitch. To use one track as the carrier and another as the modulator, see [Send Split](#use-a-different-track-as-the-modulator).
+The live input connection is per instance. On a PLUGIN track, the PITCH strip and a MIDI wheel bend every played note. This applies to the built-in carriers in Classic 16, Future, Intergalactic and Clockwork, the pulse in Droid and the harmonies in Daft. MIDI wheel range is ±2 semitones. Glide sets the time between notes. Pitch bend has its own short smoothing. In a track insert, use the stored keyboard to set the pitch. To use one track as the carrier and another as the modulator, see [Send Split](#two-tracks-through-one-send).
 
 ## Vocoders and robot voices
 
